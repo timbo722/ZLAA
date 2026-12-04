@@ -928,7 +928,8 @@ static int fill_stage(HostShader *sh, int stage, VkWriteDescriptorSet *writes, u
             memset(c0, 0, 0x800);
             /* graphics: stage s's storage buffers at 0x110 + 0x400 * s. Compute has its own c0:
              * group counts at 0x200, its uniform buffers at 0x210 (it reads them with LDG: compute
-             * has few hardware constant buffers), storage buffers at 0x310. (Layout as LASRecomp found.) */
+             * has few hardware constant buffers), storage buffers at 0x310. (Layout from LAS Recomp,
+             * MIT: res/licenses/LASRecomp.txt.) */
             if (stage == SHADER_COMPUTE) {
                 memcpy(c0 + 0x200, st.groups, 12);
                 put_buffer_table(c0 + 0x210, st.uniform[SHADER_COMPUTE], 14);

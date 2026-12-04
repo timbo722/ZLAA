@@ -19,6 +19,9 @@
  * decoder) and converted from YUV to RGBA here; without a decoder, frames keep their timing
  * but have no picture. MediaCodec gives frames back a few packets after it gets them, so its
  * finished frames are collected whenever the game sends input or gives back an output slot.
+ *
+ * Parts of the guest interface (the Decoder methods' arguments and buffer slots) follow LAS Recomp's
+ * runtime/hle/movie.c (MIT, Copyright (c) 2026 Peiikai: res/licenses/LASRecomp.txt).
  */
 #include "movie.h"
 #include "hle.h"

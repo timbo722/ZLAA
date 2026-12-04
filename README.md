@@ -161,6 +161,10 @@ python recompiler/recomp.py <your game>/exefs -o ~/zlaa-gen --no-comments
 - [libvpx](https://chromium.googlesource.com/webm/libvpx) for movies in the desktop build
 - [libarchive](https://libarchive.org) and liblzma from [XZ Utils](https://tukaani.org/xz/), which unpack mods
 
+**Code from**
+
+- [LAS Recomp](https://github.com/peiikai/LASRecomp) by peiikai, the first recompilation of this game.
+
 # Legal
 
 ZLAA is an unofficial fan project with no connection to Nintendo, and Nintendo has neither approved nor supported it. *The Legend of Zelda* and *Link's Awakening* are Nintendo's trademarks. Nothing from the game is in this repository or in any ZLAA download: to play, you need your own legally obtained copy.

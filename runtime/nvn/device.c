@@ -12,7 +12,8 @@
 /* ---- device ---- */
 
 /* nvnDeviceGetInteger(device, NVNdeviceInfo, int *value): limits and alignments the game
- * asks about, in NVNdeviceInfo order. */
+ * asks about, in NVNdeviceInfo order. The values are LAS Recomp's (runtime/nvn/objects.c, MIT,
+ * Copyright (c) 2026 Peiikai: res/licenses/LASRecomp.txt). */
 static const int32_t device_info[] = {
     [0] = 53, [1] = 207,                         /* API major / minor version */
     [2] = 14,                                    /* uniform buffer bindings per stage */
