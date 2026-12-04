@@ -11,8 +11,14 @@
  * Its name carries the build id of the dump's main (the first 8 bytes in hex, as the log
  * prints them): each game version has its own library, and the dump picks the right one.
  * 1.1.0's main is the same file as 1.0.1's, so those two share a library.
+ *
+ * Mods that change the game's code (mods.h) are built into a library of their own, libgame-<id>-<key>.so (the key
+ * names the code patch files of the mods that are on), beside the plain one: turning such a mod off or on again picks
+ * the other library, nothing to build. Without the library for the mods that are on, the plain one runs (the code
+ * mods left out) and the start screen asks for Build Game.
  */
 #include "game_lib.h"
+#include "mods.h"
 #include "recomp_runtime.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -130,11 +136,18 @@ static int find_import(const char *exefs_dir, const char *import_dir, const char
     return found ? 1 : outdated ? 2 : 0;
 }
 
-int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]) {
-    if (main_build_id(exefs_dir, id) != 0) return -1;
-    char name[64], path[4400];
+/* The library's file name for the game files in exefs_dir (main build id in id): with the code mods that are on
+ * (with_mods), or the plain one */
+static void lib_name(const char *exefs_dir, const char *id, int with_mods, char *name, size_t size) {
+    char key[9] = "";
+    if (with_mods) mods_code(exefs_dir, NULL, 0, key);
+    snprintf(name, size, *key ? "libgame-%s-%s.so" : "libgame-%s.so", id, key);
+}
+
+/* 0 = the library named name is there and fits, 1 = not there, 2 = only outdated ones */
+static int find_named(const char *exefs_dir, const char *lib_dir, const char *import_dir, const char *name) {
+    char path[4400];
     struct stat st;
-    snprintf(name, sizeof name, "libgame-%s.so", id);
     int imp = find_import(exefs_dir, import_dir, name, path, sizeof path, &st);
     if (imp == 1) return 0;                          /* (an import that fits wins, as in game_lib_load) */
     snprintf(path, sizeof path, "%s/%s", lib_dir, name);
@@ -142,10 +155,28 @@ int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import
     return imp == 2 ? 2 : 1;
 }
 
+int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]) {
+    if (main_build_id(exefs_dir, id) != 0) return -1;
+    char name[64], plain[64];
+    lib_name(exefs_dir, id, 1, name, sizeof name);
+    lib_name(exefs_dir, id, 0, plain, sizeof plain);
+    int r = find_named(exefs_dir, lib_dir, import_dir, name);
+    if (r == 0 || strcmp(name, plain) == 0) return r;
+    return find_named(exefs_dir, lib_dir, import_dir, plain) == 0 ? 3 : r;   /* (the plain one only: 3) */
+}
+
 int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import_dir) {
     char id[17], name[64], path[4200];
     if (main_build_id(exefs_dir, id) != 0) return -1;
-    snprintf(name, sizeof name, "libgame-%s.so", id);
+    lib_name(exefs_dir, id, 1, name, sizeof name);
+    int with_mods = strncmp(name + 8 + 16, ".so", 3) != 0;   /* ("libgame-<id>-<key>.so") */
+    if (with_mods && find_named(exefs_dir, lib_dir, import_dir, name) != 0) {
+        printf("game: the code mods that are on aren't built into the game code yet (%s; Build Game): running "
+               "without them\n", name);
+        lib_name(exefs_dir, id, 0, name, sizeof name);
+        with_mods = 0;
+    }
+    mods_code_built_in(with_mods);
     snprintf(path, sizeof path, "%s/%s", lib_dir, name);
 
     /* a library put in an import folder (built on a PC and copied over) replaces ours */

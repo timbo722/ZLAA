@@ -16,8 +16,9 @@
 int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import_dir);
 
 /* Without loading anything: <exefs_dir>/main's build id (16 hex digits) into id, and whether the
- * game library made from it is there (in lib_dir or an import folder). 0 = there, 1 = not built yet,
- * 2 = built against other runtime headers (an older app: build it again), -1 = no main in exefs_dir. */
+ * game library made from it (with the code mods that are on: mods.h) is there (in lib_dir or an import
+ * folder). 0 = there, 1 = not built yet, 2 = built against other runtime headers (an older app: build it
+ * again), 3 = only without the code mods that are on (it runs without them), -1 = no main in exefs_dir. */
 int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]);
 
 /* 1 if the file is a game library built against other runtime headers (an older app's: of no use) */

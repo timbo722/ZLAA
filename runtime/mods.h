@@ -6,7 +6,8 @@
  * lies over the game's files: a file there replaces the game's file with the same path, or is added
  * (romfs.c builds the archive from the layers). Its "exefs" folder may hold patches (IPSwitch .pchtxt or .ips)
  * for the game's modules: those that change the game's data are written into memory when the game is loaded;
- * those that change code can't work here (the code is translated ahead of time) and are skipped, the whole file.
+ * those that change code are built into the game's code (the code is translated ahead of time): Build Game makes
+ * libgame-<id>-<key>.so with the code patches of the mods that are on (game_lib.c picks it by their key).
  *
  * Which mods are on: LAA_MODS = "1:name|0:name|...", kept by the settings (Mods page), in the order they were turned on:
  * where two mods change the same thing, the one turned on later wins. Mods not listed are new: on, the latest. Where
@@ -30,7 +31,7 @@ typedef struct {
     int patch_files;              /* .pchtxt / .ips files for any version */
     /* filled when the game is loaded (romfs.c, mods_patch) */
     int replaced, added, lost;    /* game files it replaced; files it added; its files another mod won */
-    int data_patches, code_files; /* data patches applied; patch files skipped because they change code */
+    int data_patches, code_files; /* data patches applied; patch files that change code (built into the game code) */
     int other_files;              /* patch files for another version of the game (or unreadable) */
     int not_needed;               /* code patch files ZLAA recognises and doesn't need (the 60 fps patch) */
 } Mod;
@@ -59,6 +60,12 @@ int mods_romfs_roots(const char **roots, int *which, int max);
 void mods_patch(const GameImage *img);
 /* Counts only (data_patches, code_files, other_files), for the menu: the game files' modules read from exefs_dir */
 void mods_check(const char *exefs_dir);
+/* The code patch files of the mods that are on for the game files in exefs_dir, in the order they are applied (the
+ * first turned on first): up to max paths (malloc'd; paths may be NULL) and their key: 8 hex digits made from the
+ * files' contents (in any order), "" when there are none. The count of paths. */
+int mods_code(const char *exefs_dir, char **paths, int max, char key[9]);
+/* Whether the game code loaded has those code patches built in (game_lib.c), for mods_patch's log lines */
+void mods_code_built_in(int yes);
 
 #ifdef __cplusplus
 }

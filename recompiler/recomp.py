@@ -730,6 +730,8 @@ def main():
                     help="chunked output: about this many instructions per .c file")
     ap.add_argument("--jobs", "-j", type=int, default=1, help="worker processes for the two passes (chunked output)")
     ap.add_argument("--base", type=lambda s: int(s, 0), default=0x8000000, help="load address for NSO modules")
+    ap.add_argument("--patch", action="append", default=[], metavar="FILE",
+                    help="a mod's code patch (.pchtxt or .ips) written into the game before translating (repeatable)")
     ap.add_argument("--progress", action="store_true",
                     help="print 'progress <0..1>' lines (stdout) for a progress bar (the app's on-device build)")
     args = ap.parse_args()
@@ -741,6 +743,10 @@ def main():
     # (the shares are the steps' times: loading ~2%, finding the functions ~6%, the first pass ~57%, writing the C ~35%)
     t0 = time.time()
     img = load(args.input, args.base)
+    if args.patch:                                   # (before anything reads the code)
+        import patches
+        for line in patches.apply(img, args.patch):
+            print(f"patch: {line}", file=sys.stderr)
     progress(0.02)
     fs = discover(img)
     progress(0.08)

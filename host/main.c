@@ -966,6 +966,7 @@ int main(int argc, char **argv) {
     }
 #endif
 
+    mods_scan();                                     /* (the code mods that are on pick the game library) */
     if (game_lib_load(exefs, game_dir, getenv("LAA_GAME_IMPORT")) != 0) return 1;
 
     GameImage img;
@@ -981,7 +982,6 @@ int main(int argc, char **argv) {
     if (dump) return dump_image(&img, dump) != 0;
 
     /* the player's mods (mods.h): data patches into the loaded modules, romfs folders over the game's */
-    mods_scan();
     mods_patch(&img);
     {
         const char *roots[65];

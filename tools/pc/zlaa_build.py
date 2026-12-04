@@ -1,7 +1,7 @@
 """
 zlaa_build.py - build ZLAA's game code on a PC, from the player's own game files.
 
-    python zlaa_build.py [game folder] [--out folder] [--jobs n] [--keep] [--push]
+    python zlaa_build.py [game folder] [--mods folder] [--out folder] [--jobs n] [--keep] [--push]
 
 What Build Game does on the phone (host/builder.c), on a PC instead, where it takes minutes rather than an hour:
   1. translate: recompiler/recomp.py turns the dump's ARM64 code (exefs) into ~290 C files (~700 MB)
@@ -9,6 +9,9 @@ What Build Game does on the phone (host/builder.c), on a PC instead, where it ta
   3. link them with zig's ld.lld into libgame-<main build id>.so
 The result is copied to the phone (the folder with the game files, beside exefs and romfs, or ZLAA's own folder
 Android/data/io.github.zlaa/files/game); ZLAA takes it from there at its next start. --push does it by adb.
+
+Mods that change the game's code (Ultrawide, ...): a "mods" folder in the game folder (or --mods), one folder per
+mod as in ZLAA; their code patches are built in: libgame-<id>-<key>.so, which ZLAA uses while those mods are on.
 
 It runs from the ZLAA Builder package (python/, zig/ and builder/ beside each other: tools/pc/make_package.py) or
 from the repository (python 3.10+ and zig 0.14 on PATH, or `pip install ziglang`). Nothing of the game is in
@@ -212,7 +215,7 @@ def stop_all():
                 pass
 
 
-def translate(exefs, gen, stamp, logs, jobs):
+def translate(exefs, gen, stamp, logs, jobs, code_patches):
     marker = os.path.join(gen, ".complete")
     if os.path.isfile(marker) and open(marker).read() == stamp:
         say("1/3 Translating: done before")
@@ -223,6 +226,8 @@ def translate(exefs, gen, stamp, logs, jobs):
     line, t0 = Line(), time.time()
     cmd = [sys.executable, os.path.join(SOURCES["recompiler"], "recomp.py"), exefs, "-o", gen, "--no-comments",
            "--progress", "--jobs", str(min(jobs, 8))]   # (worker processes, ~0.4 GB each; one on Windows: no fork)
+    for p in code_patches:
+        cmd += ["--patch", p]
     with open(os.path.join(logs, "translate.log"), "w") as log:
         p = spawn(cmd, log, None, stdout=subprocess.PIPE, text=True)
         for text in p.stdout:
@@ -301,7 +306,7 @@ def compile_all(zig, gen, obj, stamp, jobs, env, logs):
     return [out(f) for f in paths]
 
 
-def link(zig, objects, work, lib, game_id, env, logs):
+def link(zig, objects, work, lib, env, logs):
     say("3/3 Linking")
     # the library needs ZLAA's libmain.so (the runtime its functions call), found by that name on the phone; a stand-
     # in with that name is all the linker needs here (the symbols are looked up when ZLAA opens it)
@@ -314,7 +319,7 @@ def link(zig, objects, work, lib, game_id, env, logs):
         for cmd in (zig + ["cc", "-target", "aarch64-linux-musl", "-fPIC", "-c", stub_c, "-o", stub_o],
                     zig + ["ld.lld", "-shared", "-o", stub, stub_o, "-soname", "libmain.so"],
                     zig + ["ld.lld", "-shared", "-o", lib + ".tmp", "@" + rsp, stub, "-soname",
-                           "libgame-%s.so" % game_id, "--gc-sections", "-z", "noexecstack"]):
+                           os.path.basename(lib), "--gc-sections", "-z", "noexecstack"]):
             p = spawn(cmd, log, env)
             st = p.wait()
             reap(p)
@@ -336,11 +341,38 @@ def push(lib):
         fail("adb push failed: is the phone connected, with USB debugging allowed?")
 
 
+def code_mods(exefs, mods_dir):
+    """The code patch files of the mods in mods_dir (or the game folder's "mods") for this game, and their key"""
+    sys.path.insert(0, SOURCES["recompiler"])
+    import patches
+    if not mods_dir:
+        mods_dir = os.path.join(os.path.dirname(os.path.abspath(exefs)), "mods")
+        if not os.path.isdir(mods_dir):
+            return [], ""
+    elif not os.path.isdir(mods_dir):
+        fail("there is no folder " + mods_dir)
+    hdrs = patches.headers(exefs)
+    files = []
+    for m in sorted(os.listdir(mods_dir), key=str.lower):
+        d = os.path.join(mods_dir, m)
+        if m.startswith(".") or not os.path.isdir(d):
+            continue
+        code = [f for f in patches.mod_patch_files(d) if patches.is_code(f, hdrs)]
+        if code:
+            say("Code mod:   %s (%d patch file%s)" % (m, len(code), "s" * (len(code) > 1)))
+        files += code
+    if not files:
+        say("Mods:       none that change the game's code (in %s)" % mods_dir)
+    return files, patches.key(files)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build ZLAA's game code from your own Link's Awakening dump.")
     ap.add_argument("game", nargs="?", help="your dump's folder (the one with exefs and romfs), or its exefs")
     ap.add_argument("--out", default=os.path.join(HERE, "..", "output") if find("../python", "../zig") else
                     os.path.join(os.getcwd(), "zlaa-output"), help="where libgame-<id>.so goes")
+    ap.add_argument("--mods", help="a folder of mods (one folder each): the code patches of those for this game "
+                    "version are built in (default: the game folder's \"mods\" folder, if there is one)")
     ap.add_argument("--work", help="where the translated C (~700 MB) and the compiled files go while it works")
     ap.add_argument("--jobs", "-j", type=int, help="compiles at a time (default: 3 of every 4 cores, as memory allows)")
     ap.add_argument("--keep", action="store_true", help="keep the work folder afterwards")
@@ -357,6 +389,7 @@ def main():
         fail("this isn't a version of Link's Awakening that ZLAA knows (main build id %s...; ZLAA knows 1.0.0, 1.0.1 "
              "and 1.1.0)" % game_id)
     say("Game files: %s\nVersion:    Link's Awakening %s (build id %s)" % (exefs, version, game_id))
+    code_patches, key = code_mods(exefs, args.mods)
 
     out = os.path.abspath(args.out)
     work = os.path.abspath(args.work or os.path.join(out, "work"))
@@ -369,7 +402,7 @@ def main():
     cpus = os.cpu_count() or 4
     # (by default three of every four cores, with 4 GB of memory left: the PC stays usable while it works)
     jobs = args.jobs or max(1, min(cpus * 3 // 4, int((memory_bytes() - 4e9) / JOB_MEMORY)))
-    stamp = "%s %s" % (game_id, tools_id())
+    stamp = "%s %s %s" % (game_id, tools_id(), key or "-")
     zig = zig_command()
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(work, "zigcache"),
                ZIG_LOCAL_CACHE_DIR=os.path.join(work, "zigcache"))
@@ -379,10 +412,10 @@ def main():
 
     t0 = time.time()
     try:
-        translate(exefs, gen, stamp, logs, jobs)
+        translate(exefs, gen, stamp, logs, jobs, code_patches)
         objects = compile_all(zig, gen, obj, stamp, jobs, env, logs)
-        lib = os.path.join(out, "libgame-%s.so" % game_id)
-        link(zig, objects, work, lib, game_id, env, logs)
+        lib = os.path.join(out, "libgame-%s%s.so" % (game_id, "-" + key if key else ""))
+        link(zig, objects, work, lib, env, logs)
     except KeyboardInterrupt:
         stop_all()
         say("\nStopped. Run it again to carry on where it stopped.")
@@ -400,9 +433,10 @@ def main():
         return
     say("\nAll done! Now:\n"
         "  1. Copy %s to your phone, into the folder with your game files (beside exefs and romfs).\n"
-        "  2. Start ZLAA. The start screen shows Ready: press Play.\n"
+        "  2. %s\n"
         "ZLAA copies the file to its own storage, so you can delete that copy afterwards."
-        % os.path.basename(lib))
+        % (os.path.basename(lib), "Start ZLAA (with the same code mods turned on)" if key else
+           "Start ZLAA. The start screen shows Ready: press Play."))
     if WINDOWS:                                      # (the file shown in Explorer, ready to copy)
         subprocess.run(["explorer", "/select,", lib])
 

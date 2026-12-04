@@ -383,10 +383,13 @@ void note(const std::string &text, bool bad) {
     e->SetClass("bad", bad);
 }
 
+void mods_load();
+
 void update_start_status() {
     char id[17] = "";
     std::string status, label, version;
     struct stat st;
+    mods_load();                                         /* (the code mods that are on choose the game code) */
     int lib = game_lib_find(paths.exefs, paths.game_dir, paths.game_import, id);
     game_ready = needs_build = needs_files = 0;
     if (lib < 0) {
@@ -400,7 +403,8 @@ void update_start_status() {
                       : strncmp(id, "909E904AF78AC1B8", 16) == 0 ? "1.0.1 / 1.1.0" : "unknown version";
         version = std::string("Link's Awakening ") + v;
         if (lib == 0) status = "good", label = "Ready", game_ready = 1;
-        else status = "pending", label = lib == 2 ? "Game code is from an older version" : "Game code not built yet";
+        else status = "pending", label = lib == 2 ? "Game code is from an older version"
+                                        : lib == 3 ? "Code mods aren't built in yet" : "Game code not built yet";
         needs_build = lib != 0;
     }
     Rml::Element *e = start_doc->GetElementById("game-status");
@@ -753,7 +757,7 @@ void close_settings() {
     remap_waiting = -1;
     settings_doc->GetElementById("window")->RemoveAttribute("open");
     settings_doc->Hide();
-    if (showing == 1) { start_doc->Focus(); focus_first(start_doc, "#settings"); }
+    if (showing == 1) { update_start_status(); start_doc->Focus(); focus_first(start_doc, "#settings"); }
     else { pause_doc->Focus(); focus_first(pause_doc, "#settings"); }
 }
 
@@ -1026,19 +1030,23 @@ std::string mods_note;                                   /* what the last Add Mo
 bool mods_bad;
 int mods_waiting;                                        /* waiting for the picker / the unpacking */
 
-void mods_sync() {                                       /* the config's order into LAA_MODS, then the folder read */
+void mods_load() {                                       /* the config's order into LAA_MODS, then the folder read */
     if (!fixed["LAA_MODS"]) {
         std::string v = config.count("LAA_MODS") ? config["LAA_MODS"] : "";
         if (v.empty()) unsetenv("LAA_MODS"); else setenv("LAA_MODS", v.c_str(), 1);
     }
     mods_scan();
+}
+
+void mods_sync() {
+    mods_load();
     mods_check(ui_game_exefs());                         /* (what each mod's patches would do with these game files) */
     mods_analyse(ui_game_romfs());                       /* (what each changes: read once, then cached) */
 }
 
 bool mod_loses(int i) {                                  /* all of it replaced by mods turned on later: no effect */
     Mod *m = mods_get(i);
-    int total, n = m && m->on && !m->data_patches ? mods_overridden(i, &total) : 0;
+    int total, n = m && m->on && !m->data_patches && !m->code_files ? mods_overridden(i, &total) : 0;
     return n > 0 && n == total;
 }
 
@@ -1059,7 +1067,14 @@ void show_mod_help(int i) {
     mods_describe(i, what, sizeof what);
     if (*what) h += "<p>Changes " + esc(what) + ".</p>";
     if (m->not_needed) h += "<p>Error: incompatible mod</p>";   /* (the 60 fps patch: not needed, ZLAA keeps 60 fps) */
-    if (m->code_files) h += "<p class=\"bad\">This mod patches the game's code, so it won't work.</p>";
+    if (m->code_files) {                                 /* (built into a game code of its own: game_lib.c) */
+        char id[17];
+        if (m->on && game_lib_find(paths.exefs, paths.game_dir, paths.game_import, id) == 0)
+            h += "<p>Changes the game's code (built in).</p>";
+        else
+            h += std::string("<p class=\"hint\">") + (m->on ? "Choose" : "After turning it on, choose") +
+                 " Build Game on the start screen.</p>";
+    }
     if (m->patch_files && !m->data_patches && !m->code_files && !m->not_needed)
         h += "<p class=\"bad\">Patch is meant for another version of the game.</p>";
     if (!m->files && !m->patch_files) h += "<p class=\"bad\">Invalid/Nonexistent romfs/exefs.</p>";
@@ -1213,7 +1228,7 @@ std::string mods_rows() {
     }
     for (int i = 0; i < mods_count(); i++) {
         Mod *m = mods_get(i);
-        bool loses = mod_loses(i) || (!m->files && !m->data_patches && !m->not_needed);
+        bool loses = mod_loses(i) || (!m->files && !m->data_patches && !m->not_needed && !m->code_files);
         rows += "<row id=\"mod-" + std::to_string(i) + "\"" + lock + "><key>" + esc(m->name) + (loses ? " <icon class=\"warn\"/>" : "") +
                 "</key><value><icon class=\"left\"/><span>" + (m->on ? "On" : "Off") + "</span><icon class=\"right\"/></value></row>";
     }

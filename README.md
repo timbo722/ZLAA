@@ -77,7 +77,8 @@ ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Myster
 
 - Add a mod's `.zip`, `.rar` or `.7z` in Settings › Mods.
 - Several mods can be on at once (if two change the same thing, the one turned on last takes priority).
-- Mods that patch the game's code (like Ultrawide) don't work and the game will mark them in red and skip them.
+- Mods that change the game's code (ex: Ultrawide) work after Build Game. After that, turning them off or on is instant.
+- ZLAA Builder: put the mods in a `mods` folder inside your game folder, then build. Turn the same mods on in ZLAA.
 
 **Game Files**
 

@@ -720,58 +720,108 @@ static int is_fps60(const GameModule *gm, const PatchFile *f) {
     return 0;
 }
 
-/* One mod's patch files against the game's modules: written into memory (dry = 0), or only counted (the menu) */
-static void patch_mod(Mod *m, const GameImage *img, int dry) {
-    m->data_patches = m->code_files = m->other_files = m->not_needed = 0;
-    DIR *h = opendir(m->exefs);
+/* What a patch file does with these game files */
+enum { PF_DATA, PF_CODE, PF_NOT_NEEDED, PF_OTHER, PF_BAD };
+
+static int cmp_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+/* The .pchtxt / .ips files in dir, sorted by name (the order they are applied in): n names, each malloc'd */
+static char **patch_names(const char *dir, int *n) {
+    char **names = NULL;
+    *n = 0;
+    DIR *h = dir ? opendir(dir) : NULL;
     struct dirent *d;
     while (h && (d = readdir(h)) != NULL) {
         size_t l = strlen(d->d_name);
-        int txt = l > 7 && strcasecmp(d->d_name + l - 7, ".pchtxt") == 0;
-        int ips = l > 4 && strcasecmp(d->d_name + l - 4, ".ips") == 0;
-        if (!txt && !ips) continue;
-        char *path = join(m->exefs, d->d_name);
-        size_t len = 0;
-        uint8_t *b = read_all(path, &len);
-        PatchFile f = { 0 };
-        int ok = -1;
-        if (b && txt) ok = parse_pchtxt((char *)b, &f);
-        if (b && ips) {
-            ok = parse_ips(b, len, &f);
-            int k = 0;                                 /* the build id is the file's name */
-            for (const char *p = d->d_name; isxdigit((unsigned char)*p) && k < 64; p++) f.build_id[k++] = (char)toupper(*p);
-            f.build_id[k] = 0;
-        }
-        const GameModule *gm = ok == 0 ? module_for(img, f.build_id) : NULL;
-        if (ok != 0) { m->other_files++; if (!dry) printf("mods: %s: %s can't be read: skipped\n", m->name, d->d_name); }
-        else if (!gm) m->other_files++;                /* (another version's patches: quietly not ours) */
-        else {
-            int code = 0, outside = 0;
-            uint64_t data_end = (uint64_t)gm->data_off + gm->data_size;
-            for (int k = 0; k < f.n; k++) {
-                uint64_t a = f.p[k].off, len = f.p[k].len;
-                if (a > data_end || len > data_end - a) { outside++; continue; }   /* (never a + len: it could wrap) */
-                if (a < (uint64_t)gm->text_off + gm->text_size && a + len > gm->text_off) code++;
-            }
-            if (code && !outside && is_fps60(gm, &f)) {
-                m->not_needed++;
-                if (!dry) printf("mods: %s: %s is the 60 fps patch: not needed (ZLAA keeps the game at 60 fps)\n", m->name, d->d_name);
-            } else if (code || outside) {
-                m->code_files++;
-                if (!dry) printf("mods: %s: %s changes the game's code (%d of %d patches): skipped (the code is translated "
-                                 "ahead of time, so code patches can't work in ZLAA)\n", m->name, d->d_name, code, f.n);
-            } else {
-                if (!dry) for (int k = 0; k < f.n; k++) memcpy(guest_mem + gm->base + f.p[k].off, f.p[k].bytes, f.p[k].len);
-                m->data_patches += f.n;
-                if (!dry) printf("mods: %s: %s: %d data patches in %s\n", m->name, d->d_name, f.n, gm->name);
-            }
-        }
-        for (int k = 0; k < f.n; k++) free(f.p[k].bytes);
-        free(f.p);
-        free(b);
-        free(path);
+        if (!(l > 7 && strcasecmp(d->d_name + l - 7, ".pchtxt") == 0) && !(l > 4 && strcasecmp(d->d_name + l - 4, ".ips") == 0)) continue;
+        if (*n % 16 == 0) names = realloc(names, (size_t)(*n + 16) * sizeof *names);
+        names[(*n)++] = strdup(d->d_name);
     }
     if (h) closedir(h);
+    if (*n) qsort(names, (size_t)*n, sizeof *names, cmp_name);
+    return names;
+}
+
+/* Reads and sorts out one patch file: PF_*, its patches in f, its module in *gm, its bytes in *raw (freed by the caller,
+ * with f's patches). Code = a patch in the module's .text (the 60 fps patch aside); a patch past the module's data
+ * can't be placed: the whole file is PF_BAD. tools/pc/zlaa_build.py (recompiler/patches.py) sorts them the same way. */
+static int read_patch_file(const char *dir, const char *name, const GameImage *img, PatchFile *f, const GameModule **gm,
+                           uint8_t **raw, size_t *rawlen) {
+    size_t l = strlen(name);
+    int txt = l > 7 && strcasecmp(name + l - 7, ".pchtxt") == 0;
+    char *path = join(dir, name);
+    uint8_t *b = read_all(path, rawlen);
+    free(path);
+    *raw = b;
+    *gm = NULL;
+    memset(f, 0, sizeof *f);
+    if (!b) return PF_BAD;
+    int ok;
+    if (txt) {
+        char *text = malloc(*rawlen + 1);             /* (strtok writes into it: the bytes stay as they were) */
+        memcpy(text, b, *rawlen + 1);
+        ok = parse_pchtxt(text, f);
+        free(text);
+    } else {
+        ok = parse_ips(b, *rawlen, f);
+        int k = 0;                                     /* the build id is the file's name */
+        for (const char *p = name; isxdigit((unsigned char)*p) && k < 64; p++) f->build_id[k++] = (char)toupper(*p);
+        f->build_id[k] = 0;
+    }
+    if (ok != 0) return PF_BAD;
+    if (!(*gm = module_for(img, f->build_id))) return PF_OTHER;
+    int code = 0;
+    uint64_t data_end = (uint64_t)(*gm)->data_off + (*gm)->data_size, text_end = (uint64_t)(*gm)->text_off + (*gm)->text_size;
+    for (int k = 0; k < f->n; k++) {
+        uint64_t a = f->p[k].off, len = f->p[k].len;
+        if (a > data_end || len > data_end - a) return PF_BAD;   /* (never a + len: it could wrap) */
+        if (a < text_end && a + len > (*gm)->text_off) code++;
+    }
+    return !code ? PF_DATA : is_fps60(*gm, f) ? PF_NOT_NEEDED : PF_CODE;
+}
+
+static void free_patch_file(PatchFile *f, uint8_t *raw) {
+    for (int k = 0; k < f->n; k++) free(f->p[k].bytes);
+    free(f->p);
+    free(raw);
+}
+
+static int code_built_in = -1;                       /* the game code loaded has the code patches of the mods that are on */
+void mods_code_built_in(int yes) { code_built_in = yes; }
+
+/* One mod's patch files against the game's modules: data patches written into memory (dry = 0), or only counted (the menu) */
+static void patch_mod(Mod *m, const GameImage *img, int dry) {
+    m->data_patches = m->code_files = m->other_files = m->not_needed = 0;
+    int n;
+    char **names = patch_names(m->exefs, &n);
+    for (int i = 0; i < n; i++) {
+        PatchFile f;
+        const GameModule *gm;
+        uint8_t *raw;
+        size_t len;
+        int kind = read_patch_file(m->exefs, names[i], img, &f, &gm, &raw, &len);
+        if (kind == PF_BAD) {
+            m->other_files++;
+            if (!dry) printf("mods: %s: %s can't be read (or patches outside its module): skipped\n", m->name, names[i]);
+        } else if (kind == PF_OTHER) {
+            m->other_files++;                          /* (another version's patches: quietly not ours) */
+        } else if (kind == PF_NOT_NEEDED) {
+            m->not_needed++;
+            if (!dry) printf("mods: %s: %s is the 60 fps patch: not needed (ZLAA keeps the game at 60 fps)\n", m->name, names[i]);
+        } else if (kind == PF_CODE) {
+            m->code_files++;
+            if (!dry) printf("mods: %s: %s changes the game's code (%d patches): %s\n", m->name, names[i], f.n,
+                             code_built_in == 1 ? "built into the game code" : "not built into the game code yet "
+                             "(Build Game): skipped");
+        } else {
+            if (!dry) for (int k = 0; k < f.n; k++) memcpy(guest_mem + gm->base + f.p[k].off, f.p[k].bytes, f.p[k].len);
+            m->data_patches += f.n;
+            if (!dry) printf("mods: %s: %s: %d data patches in %s\n", m->name, names[i], f.n, gm->name);
+        }
+        free_patch_file(&f, raw);
+        free(names[i]);
+    }
+    free(names);
 }
 
 void mods_patch(const GameImage *img) {
@@ -780,18 +830,17 @@ void mods_patch(const GameImage *img) {
         if (list[by_rank[r]].m.on && list[by_rank[r]].m.exefs) patch_mod(&list[by_rank[r]].m, img, 0);
 }
 
-/* The menu: what each mod's patches would do with the game files in exefs_dir (only the modules' headers read) */
-void mods_check(const char *exefs_dir) {
+/* The modules' headers only (names, segments, build ids) of the game files in exefs_dir */
+static void read_headers(const char *exefs_dir, GameImage *img) {
     static const char *const names[] = { "rtld", "main", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4", "subsdk5",
                                          "subsdk6", "subsdk7", "subsdk8", "subsdk9", "sdk" };
-    GameImage img;
-    memset(&img, 0, sizeof img);
-    for (size_t k = 0; k < sizeof names / sizeof *names && exefs_dir && img.count < MAX_MODULES; k++) {
+    memset(img, 0, sizeof *img);
+    for (size_t k = 0; k < sizeof names / sizeof *names && exefs_dir && img->count < MAX_MODULES; k++) {
         char *path = join(exefs_dir, names[k]);
         FILE *f = fopen(path, "rb");
         uint8_t h[0x100];
         if (f && fread(h, 1, sizeof h, f) == sizeof h && memcmp(h, "NSO0", 4) == 0) {
-            GameModule *m = &img.mods[img.count++];
+            GameModule *m = &img->mods[img->count++];
             snprintf(m->name, sizeof m->name, "%s", names[k]);
             uint32_t v[6];
             for (int s = 0; s < 3; s++) { memcpy(&v[2 * s], h + 0x14 + 0x10 * s, 4); memcpy(&v[2 * s + 1], h + 0x18 + 0x10 * s, 4); }
@@ -801,6 +850,62 @@ void mods_check(const char *exefs_dir) {
         if (f) fclose(f);
         free(path);
     }
+}
+
+/* The menu: what each mod's patches would do with the game files in exefs_dir (only the modules' headers read) */
+void mods_check(const char *exefs_dir) {
+    GameImage img;
+    read_headers(exefs_dir, &img);
     for (int i = 0; i < count; i++)
         if (list[i].m.exefs) patch_mod(&list[i].m, &img, 1);
+}
+
+/* FNV-1a, 64 bits (recompiler/patches.py has the same) */
+static uint64_t fnv1a(const void *p, size_t n, uint64_t h) {
+    for (size_t k = 0; k < n; k++) h = (h ^ ((const uint8_t *)p)[k]) * 0x100000001b3ull;
+    return h;
+}
+
+static int cmp_u64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+int mods_code(const char *exefs_dir, char **paths, int max, char key[9]) {
+    GameImage img;
+    read_headers(exefs_dir, &img);
+    rank_order();
+    uint64_t hashes[256];
+    int n = 0, total = 0;
+    for (int r = 0; r < count; r++) {                  /* (the first turned on first: a later one's bytes win) */
+        Mod *m = &list[by_rank[r]].m;
+        if (!m->on || !m->exefs) continue;
+        int nn;
+        char **names = patch_names(m->exefs, &nn);
+        for (int i = 0; i < nn; i++) {
+            PatchFile f;
+            const GameModule *gm;
+            uint8_t *raw;
+            size_t len;
+            if (read_patch_file(m->exefs, names[i], &img, &f, &gm, &raw, &len) == PF_CODE && total < 256) {
+                hashes[total++] = fnv1a(raw, len, 0xcbf29ce484222325ull);
+                if (paths && n < max) paths[n++] = join(m->exefs, names[i]);
+            }
+            free_patch_file(&f, raw);
+            free(names[i]);
+        }
+        free(names);
+    }
+    key[0] = 0;
+    if (total) {                                       /* (the files' contents, in any order: the same key) */
+        qsort(hashes, (size_t)total, sizeof *hashes, cmp_u64);
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (int k = 0; k < total; k++) {
+            char hex[18];
+            snprintf(hex, sizeof hex, "%016llX,", (unsigned long long)hashes[k]);
+            h = fnv1a(hex, 17, h);
+        }
+        snprintf(key, 9, "%08X", (unsigned)(h >> 32));
+    }
+    return n;
 }

@@ -22,6 +22,7 @@
 #define _GNU_SOURCE
 #include "builder.h"
 #include "game_lib.h"
+#include "mods.h"
 #include <SDL3/SDL.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -54,6 +55,10 @@ static int worker;                                   /* a build thread is runnin
 static char exefs_dir[4096], game_dir[4096], lib_dir[4096], files_dir[4096], tool_dir[4200], work_dir[4200], log_dir[4200];
 static char game_id[17];
 static char stamp[96];                               /* "<game id> <toolchain id>": what translated C and objects are for */
+static char lib_file[64];                            /* "libgame-<id>.so", or with code mods "libgame-<id>-<key>.so" */
+static char code_key[9];                             /* the code mods' key (mods_code), "" without */
+static char *code_patches[64];                       /* their patch files, written into the game before translating */
+static int ncode;
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
@@ -348,10 +353,12 @@ static int heat(void) {                              /* how many tools may run n
 
 /* ---- 2. translate ---- */
 static int translate(const char *gen) {
-    char marker[4400], have[96], log[4400], script[4400], input[4200];
+    char marker[4400], have[120], log[4400], script[4400], input[4200];
     snprintf(marker, sizeof marker, "%s/.complete", gen);
     read_text(marker, have, sizeof have);
-    if (strcmp(have, stamp) == 0) return 0;          /* (done before by this toolchain: the app closed while compiling) */
+    char want[120];                                  /* (the C changes with the code mods; the objects of C files */
+    snprintf(want, sizeof want, "%s %s", stamp, *code_key ? code_key : "-");   /*  that stay the same are kept) */
+    if (strcmp(have, want) == 0) return 0;           /* (done before by this toolchain: the app closed while compiling) */
     printf("build: translating %s\n", exefs_dir);
     set_state(BUILD_TRANSLATING, -1, "Translating the game's code");
     double t_start = now_s(), x = 0, compile_guess = TYPICAL_C_MB * typical_s_per_mb[speed];
@@ -363,7 +370,14 @@ static int translate(const char *gen) {
     snprintf(table, sizeof table, "%s/functable.c", gen);
     char jobs[8];                                    /* (worker processes: as many as the speed lets compile at once) */
     snprintf(jobs, sizeof jobs, "%d", speeds[speed].jobs);
-    char *argv[] = { python, script, input, "-o", (char *)gen, "--no-comments", "--progress", "--jobs", jobs, NULL };
+    char *argv[12 + 2 * 64] = { python, script, input, "-o", (char *)gen, "--no-comments", "--progress", "--jobs", jobs };
+    int argc = 9;
+    for (int k = 0; k < ncode; k++) {                /* (the code mods' patches, before anything reads the code) */
+        argv[argc++] = "--patch";
+        argv[argc++] = code_patches[k];
+        printf("build: with the code patch %s\n", code_patches[k]);
+    }
+    argv[argc] = NULL;
     int out = -1;
     pid_t pid = run("libpylaunch.so", argv, log, &out);
     if (pid < 0) return fail("couldn't start the translator", NULL);
@@ -409,7 +423,7 @@ static int translate(const char *gen) {
         show_log_tail(log, st);
         return fail("translating failed (see build/translate.log)", NULL);
     }
-    write_text(marker, stamp);
+    write_text(marker, want);
     return 0;
 }
 
@@ -524,7 +538,7 @@ static int link_library(const char *obj, const char *lib) {
     snprintf(list, sizeof list, "%s/objects.txt", work_dir);
     snprintf(log, sizeof log, "%s/link.log", log_dir);
     snprintf(main_so, sizeof main_so, "%s/libmain.so", lib_dir);
-    snprintf(soname, sizeof soname, "libgame-%s.so", game_id);
+    snprintf(soname, sizeof soname, "%s", lib_file);
     FILE *f = fopen(list, "w");
     DIR *d = opendir(obj);
     struct dirent *e;
@@ -543,14 +557,29 @@ static int link_library(const char *obj, const char *lib) {
     return 0;
 }
 
+/* Libraries built with other code mods for this game (the plain one stays): one with code mods at a time, ~110 MB each */
+static void remove_other_mod_libs(void) {
+    char prefix[32];
+    snprintf(prefix, sizeof prefix, "libgame-%s-", game_id);
+    DIR *d = opendir(game_dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (strncmp(e->d_name, prefix, strlen(prefix)) != 0 || strcmp(e->d_name, lib_file) == 0) continue;
+        char p[4400];
+        snprintf(p, sizeof p, "%s/%s", game_dir, e->d_name);
+        if (unlink(p) == 0) printf("build: removed %s (other code mods)\n", e->d_name);
+    }
+    if (d) closedir(d);
+}
+
 static void *build_thread(void *arg) {
     (void)arg;
     double t0 = now_s();
     char gen[4400], obj[4400], lib[4400], dst[4400];
     snprintf(gen, sizeof gen, "%s/gen", work_dir);
     snprintf(obj, sizeof obj, "%s/obj", work_dir);
-    snprintf(lib, sizeof lib, "%s/libgame-%s.so", work_dir, game_id);
-    snprintf(dst, sizeof dst, "%s/libgame-%s.so", game_dir, game_id);
+    snprintf(lib, sizeof lib, "%s/%s", work_dir, lib_file);
+    snprintf(dst, sizeof dst, "%s/%s", game_dir, lib_file);
     build_t0 = now_s();
     if (getenv("LAA_BUILD_FRESH")) {                 /* (tests: nothing kept from an earlier build, as after an update) */
         remove_tree(gen);
@@ -576,7 +605,8 @@ static void *build_thread(void *arg) {
     }
     SDL_EnableScreenSaver();
     if (ok) {
-        printf("build: libgame-%s.so made in %.0f s\n", game_id, now_s() - t0);
+        printf("build: %s made in %.0f s\n", lib_file, now_s() - t0);
+        if (*code_key) remove_other_mod_libs();
         remove_tree(gen);                             /* (~700 MB of C, the objects and zig's cache: not needed */
         remove_tree(obj);                             /*  any more) */
         char cache[4400];
@@ -601,6 +631,9 @@ int builder_start(const char *exefs, const char *lib_dir_for_game, int build_spe
     snprintf(exefs_dir, sizeof exefs_dir, "%s", exefs);
     snprintf(game_dir, sizeof game_dir, "%s", lib_dir_for_game);
     if (game_lib_find(exefs, game_dir, NULL, game_id) < 0) return -1;
+    for (int k = 0; k < ncode; k++) free(code_patches[k]);
+    ncode = mods_code(exefs, code_patches, 64, code_key);
+    snprintf(lib_file, sizeof lib_file, *code_key ? "libgame-%s-%s.so" : "libgame-%s.so", game_id, code_key);
     Dl_info info;                                     /* the native-library folder: where libmain.so is */
     if (!dladdr((void *)builder_start, &info) || !info.dli_fname) return -1;
     snprintf(lib_dir, sizeof lib_dir, "%s", info.dli_fname);
