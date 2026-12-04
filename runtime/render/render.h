@@ -19,6 +19,9 @@ int render_active(void);
 void render_present(uint64_t texture, const int32_t crop[4]);
 /* The window changed size. */
 void render_resized(void);
+/* Fill Screen: 1 = the game's picture stretched over the whole window (its 3D view drawn that wide: game_lib.h
+ * recomp_wide_aspect); 0 = it keeps its shape, with black bars where the window is wider or taller */
+void render_set_fill(int fill);
 /* Android: the app went to the background (1: the pipeline cache is saved, in case Android ends
  * the app there) or came back (0: with a new window). */
 void render_background(int on);

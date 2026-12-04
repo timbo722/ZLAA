@@ -21,6 +21,12 @@ int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import
  * again), 3 = only without the code mods that are on (it runs without them), -1 = no main in exefs_dir. */
 int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]);
 
+/* Fill Screen: whether the game library has the sites that read the screen's aspect (recomp.py WIDE_SITES): the one
+ * game_lib_find found last, the one loaded. Libraries made before Fill Screen haven't (Build Game again). */
+int game_lib_found_wide(void);
+int game_lib_has_wide(void);
+extern float recomp_wide_aspect;                     /* the aspect the game's 3D view uses; 0 = its own 16:9 */
+
 /* 1 if the file is a game library built against other runtime headers (an older app's: of no use) */
 int game_lib_outdated(const char *path);
 

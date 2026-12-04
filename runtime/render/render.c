@@ -63,6 +63,9 @@ static struct {
 
 int render_active(void) { return active; }
 void render_resized(void) { resized = 1; }
+
+static int fill_screen;                              /* the game's picture stretched over the window (Fill Screen) */
+void render_set_fill(int fill) { fill_screen = fill; }
 void render_background(int on) {
     if (on) vk_save_pipeline_cache_full(0);
     else window_new = 1;
@@ -895,6 +898,47 @@ static void *present_thread(void *arg) {
     return NULL;
 }
 
+/* LAA_WINDOW_SHOT=n[,n...]: the window's picture of those game frames presented (black bars, Fill Screen's stretch, the
+ * overlays) as window_NNNNNN.png in LAA_SCREENSHOT's folder (or the current one); holds that frame up (debug only) */
+static void window_shot(int s) {
+    static const char *list;
+    static long n;
+    if (!list) list = getenv("LAA_WINDOW_SHOT") ? getenv("LAA_WINDOW_SHOT") : "";
+    if (!*list) return;
+    n++;
+    int want = 0;
+    for (const char *p = list; *p && !want; p = strchr(p, ',') ? strchr(p, ',') + 1 : p + strlen(p)) want = atol(p) == n;
+    if (!want) return;
+    VkDeviceSize size = (VkDeviceSize)out.width * out.height * 4;
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    void *ptr;
+    VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+    VK_CHECK(vkCreateBuffer(vk.device, &bi, NULL, &buf));
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(vk.device, buf, &req);
+    VkMemoryAllocateInfo mi = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size,
+        .memoryTypeIndex = vk_memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) };
+    VK_CHECK(vkAllocateMemory(vk.device, &mi, NULL, &mem));
+    VK_CHECK(vkBindBufferMemory(vk.device, buf, mem, 0));
+    VK_CHECK(vkMapMemory(vk.device, mem, 0, size, 0, &ptr));
+    VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { out.width, out.height, 1 } };
+    vkCmdCopyImageToBuffer(render_cmd(), out.image[s], VK_IMAGE_LAYOUT_GENERAL, buf, 1, &copy);
+    render_submit();
+    render_flush();
+    uint8_t *px = ptr;
+    int bgr = vk.swapchain_format == VK_FORMAT_B8G8R8A8_UNORM || vk.swapchain_format == VK_FORMAT_B8G8R8A8_SRGB;
+    for (VkDeviceSize k = 0; k < size; k += 4) {
+        if (bgr) { uint8_t t = px[k]; px[k] = px[k + 2]; px[k + 2] = t; }
+        px[k + 3] = 255;
+    }
+    char path[4200];
+    snprintf(path, sizeof path, "%s/window_%06ld.png", getenv("LAA_SCREENSHOT") ? getenv("LAA_SCREENSHOT") : ".", n);
+    if (png_write(path, px, out.width, out.height, (int32_t)out.width * 4) == 0) fprintf(stderr, "render: wrote %s\n", path);
+    vkDestroyBuffer(vk.device, buf, NULL);
+    vkFreeMemory(vk.device, mem, NULL);
+}
+
 void render_present(uint64_t texture, const int32_t crop[4]) {
     static int reupload = -1;
     if (reupload < 0) reupload = getenv("LAA_REUPLOAD") != NULL;
@@ -952,11 +996,28 @@ void render_present(uint64_t texture, const int32_t crop[4]) {
         blit.srcOffsets[0] = (VkOffset3D){ crop[0], crop[1], 0 };
         blit.srcOffsets[1] = (VkOffset3D){ crop[0] + crop[2], crop[1] + crop[3], 1 };
     }
+    /* where in the window: all of it with Fill Screen (the game drew its 3D view as wide as the window), else the
+     * picture keeps its shape, centred, black beside it (a 20:9 phone: bars at the sides) */
+    int32_t dx0 = 0, dy0 = 0, dx1 = (int32_t)out.width, dy1 = (int32_t)out.height;
+    int32_t sw = blit.srcOffsets[1].x - blit.srcOffsets[0].x, sh = blit.srcOffsets[1].y - blit.srcOffsets[0].y;
+    if (!fill_screen && sw > 0 && sh > 0) {
+        double sa = (double)sw / sh, da = (double)out.width / out.height;
+        if (da > sa * 1.01) { int32_t w = (int32_t)(out.height * sa + 0.5); dx0 = ((int32_t)out.width - w) / 2; dx1 = dx0 + w; }
+        else if (da < sa / 1.01) { int32_t hh = (int32_t)(out.width / sa + 0.5); dy0 = ((int32_t)out.height - hh) / 2; dy1 = dy0 + hh; }
+    }
+    if (dx0 > 0 || dy0 > 0) {                        /* (the bars) */
+        VkClearColorValue black = { .float32 = { 0, 0, 0, 1 } };
+        VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        vkCmdClearColorImage(cmd, out.image[s], VK_IMAGE_LAYOUT_GENERAL, &black, 1, &range);
+        render_barrier(cmd);
+        blit.dstOffsets[0] = (VkOffset3D){ dx0, dy1, 0 };
+        blit.dstOffsets[1] = (VkOffset3D){ dx1, dy0, 1 };
+    }
     static int present_blit = -1;                    /* LAA_PRESENT_BLIT=1: the frame -> slot by vkCmdBlitImage, as before */
     if (present_blit < 0) present_blit = getenv("LAA_PRESENT_BLIT") != NULL;
     if (from_gpu && !present_blit) {                 /* (drawn: blits are slow on the Adreno) */
         VkOffset3D sb[2] = { blit.srcOffsets[0], blit.srcOffsets[1] };
-        VkOffset3D db[2] = { { 0, 0, 0 }, { (int32_t)out.width, (int32_t)out.height, 1 } };
+        VkOffset3D db[2] = { { dx0, dy0, 0 }, { dx1, dy1, 1 } };
         render_image_init_layout(cmd, h);
         render_barrier(cmd);
         render_draw_copy(cmd, render_image_view(h, &(TextureView){ 0 }, TEXDIM_2D, 0), h->width, h->height, sb, out.view[s],
@@ -973,6 +1034,7 @@ void render_present(uint64_t texture, const int32_t crop[4]) {
     render_barrier(cmd);
     render_submit();
     if (!from_gpu) render_flush();                   /* (the staging buffer is used again next frame) */
+    window_shot(s);
 
     pthread_mutex_lock(&out.lock);                   /* hand it over (a frame still waiting is dropped) */
     if (!out.ui_on) out.pending = s;                 /* (under the pause menu: kept as its background) */

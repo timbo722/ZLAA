@@ -35,6 +35,12 @@
 #define RECOMP_ABI "unknown"
 #endif
 
+/* Fill Screen: the screen's aspect ratio for the game's 3D view (0: the game's own 16:9), read by the game library at
+ * the sites recomp.py marks (WIDE_SITES); libraries that have them say "zlaa-features: wide-aspect" */
+RECOMP_EXPORT float recomp_wide_aspect;
+#define WIDE_FEATURE "zlaa-features: wide-aspect"
+static int loaded_wide;
+
 /* The game's functions by host address, to name them in backtraces */
 static struct { uintptr_t fn; uint64_t addr; } *by_host;
 static uint64_t by_host_count;
@@ -81,26 +87,29 @@ static int copy_file(const char *src, const char *dst, const struct stat *st) {
 
 /* Was the library built against this runtime's headers? Its id (game_abi.c) is a plain string in it, so the file is
  * searched rather than loaded; the answer is kept for the file as it is (size, time). */
+static int last_wide;                                /* (scan_lib: the last file has the Fill Screen sites) */
 static int abi_matches(const char *path, const struct stat *st) {
     static char last_path[4200];
     static off_t last_size;
     static time_t last_time;
     static int last;
     if (strcmp(path, last_path) == 0 && st->st_size == last_size && st->st_mtime == last_time) return last;
-    int fd = open(path, O_RDONLY), found = 0;
+    int fd = open(path, O_RDONLY), found = 0, wide = 0;
     static char buf[1 << 20];
-    size_t n = strlen(RECOMP_ABI), keep = 0;
+    size_t n = strlen(RECOMP_ABI), nw = strlen(WIDE_FEATURE), keep = 0, most = n > nw ? n : nw;
     ssize_t r;
-    while (fd >= 0 && !found && (r = read(fd, buf + keep, sizeof buf - keep)) > 0) {
+    while (fd >= 0 && !(found && wide) && (r = read(fd, buf + keep, sizeof buf - keep)) > 0) {
         size_t len = keep + (size_t)r;
-        found = memmem(buf, len, RECOMP_ABI, n) != NULL;
-        keep = len < n ? len : n - 1;                /* (an id split between two reads) */
+        found = found || memmem(buf, len, RECOMP_ABI, n) != NULL;
+        wide = wide || memmem(buf, len, WIDE_FEATURE, nw) != NULL;
+        keep = len < most ? len : most - 1;          /* (an id split between two reads) */
         memmove(buf, buf + len - keep, keep);
     }
     if (fd >= 0) close(fd);
     snprintf(last_path, sizeof last_path, "%s", path);
     last_size = st->st_size;
     last_time = st->st_mtime;
+    last_wide = wide;
     return last = found;
 }
 
@@ -144,25 +153,39 @@ static void lib_name(const char *exefs_dir, const char *id, int with_mods, char 
     snprintf(name, size, *key ? "libgame-%s-%s.so" : "libgame-%s.so", id, key);
 }
 
-/* 0 = the library named name is there and fits, 1 = not there, 2 = only outdated ones */
-static int find_named(const char *exefs_dir, const char *lib_dir, const char *import_dir, const char *name) {
+/* 0 = the library named name is there and fits, 1 = not there, 2 = only outdated ones; *wide: it has the Fill
+ * Screen sites (wide may be NULL) */
+static int find_named(const char *exefs_dir, const char *lib_dir, const char *import_dir, const char *name, int *wide) {
     char path[4400];
     struct stat st;
     int imp = find_import(exefs_dir, import_dir, name, path, sizeof path, &st);
-    if (imp == 1) return 0;                          /* (an import that fits wins, as in game_lib_load) */
+    if (imp == 1) {                                  /* (an import that fits wins, as in game_lib_load) */
+        abi_matches(path, &st);
+        if (wide) *wide = last_wide;
+        return 0;
+    }
     snprintf(path, sizeof path, "%s/%s", lib_dir, name);
-    if (stat(path, &st) == 0) return abi_matches(path, &st) ? 0 : 2;
+    if (stat(path, &st) == 0) {
+        int ok = abi_matches(path, &st);
+        if (wide) *wide = last_wide;
+        return ok ? 0 : 2;
+    }
     return imp == 2 ? 2 : 1;
 }
+
+static int found_wide;                               /* (game_lib_find: the library it found has the Fill Screen sites) */
+int game_lib_found_wide(void) { return found_wide; }
+int game_lib_has_wide(void) { return loaded_wide; }
 
 int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]) {
     if (main_build_id(exefs_dir, id) != 0) return -1;
     char name[64], plain[64];
     lib_name(exefs_dir, id, 1, name, sizeof name);
     lib_name(exefs_dir, id, 0, plain, sizeof plain);
-    int r = find_named(exefs_dir, lib_dir, import_dir, name);
+    found_wide = 0;
+    int r = find_named(exefs_dir, lib_dir, import_dir, name, &found_wide);
     if (r == 0 || strcmp(name, plain) == 0) return r;
-    return find_named(exefs_dir, lib_dir, import_dir, plain) == 0 ? 3 : r;   /* (the plain one only: 3) */
+    return find_named(exefs_dir, lib_dir, import_dir, plain, &found_wide) == 0 ? 3 : r;   /* (the plain one only: 3) */
 }
 
 int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import_dir) {
@@ -170,7 +193,7 @@ int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import
     if (main_build_id(exefs_dir, id) != 0) return -1;
     lib_name(exefs_dir, id, 1, name, sizeof name);
     int with_mods = strncmp(name + 8 + 16, ".so", 3) != 0;   /* ("libgame-<id>-<key>.so") */
-    if (with_mods && find_named(exefs_dir, lib_dir, import_dir, name) != 0) {
+    if (with_mods && find_named(exefs_dir, lib_dir, import_dir, name, NULL) != 0) {
         printf("game: the code mods that are on aren't built into the game code yet (%s; Build Game): running "
                "without them\n", name);
         lib_name(exefs_dir, id, 0, name, sizeof name);
@@ -212,6 +235,8 @@ int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import
         return -1;
     }
     recomp_use_game(funcs, *nfuncs, mods, *nmods);
+    const char *features = dlsym(h, "recomp_game_features");
+    loaded_wide = features && strstr(features, "wide-aspect") != NULL;
 
     by_host = malloc(*nfuncs * sizeof *by_host);
     if (by_host) {

@@ -108,6 +108,28 @@ _WRITE_RE = re.compile(r"c->x\[(\d+)\] = (?!=)")
 _WRITES = {}
 
 
+# Fill Screen (wide screens): the loads of the game's aspect ratio for its 3D projection and for culling, per main
+# (the first 8 bytes of its build id): (offset in main, the instruction expected there, its float register). After
+# the load, ZLAA's aspect (recomp_wide_aspect, set by the runtime; 0 = the game's own) replaces the value. A site
+# whose instruction is different (a mod changed it) is left alone.
+WIDE_SITES = {
+    "AE16F71E002AF8CB": [(0x1092C, 0xBD4BA520, 0), (0x852AD4, 0xBD457369, 9)],   # 1.0.0: ldr s0,[x9,#0xba4]; ldr s9,[x27,#0x570]
+    "909E904AF78AC1B8": [(0x1092C, 0xBD4BA520, 0), (0x852AD4, 0xBD457369, 9)],   # 1.0.1 (and 1.1.0)
+}
+WIDE_FEATURE = "zlaa-features: wide-aspect"
+_WIDE = {}                                           # guest address -> float register (wide_sites)
+
+
+def wide_sites(img):
+    """Finds the Fill Screen sites in img (after any code patches): their number"""
+    _WIDE.clear()
+    for m in img.modules:
+        for off, word, reg in WIDE_SITES.get(m.build_id[:8].hex().upper(), []):
+            if img.word(m.base + off) == word:
+                _WIDE[m.base + off] = reg
+    return len(_WIDE)
+
+
 def _writes(tr, insn, pc):
     """The registers an instruction writes (from its C translation) and that C."""
     if pc not in _WRITES:
@@ -315,6 +337,9 @@ def recompile_function(img, funcs, start, name, size, stats, comments=True):
             stats.unsupported_why[str(e)] += 1
             func_bad = True
             stmts = [f"recomp_unimplemented(c, {hx(pc)}, 0x{insn:08x}u); /* {e} */"]
+        if pc in _WIDE:                              # (Fill Screen: the screen's aspect, when ZLAA sets one)
+            stmts.append("{ extern __attribute__((visibility(\"default\"))) float recomp_wide_aspect; "
+                         f"if (recomp_wide_aspect > 0.0f) set_s(c, {_WIDE[pc]}, recomp_wide_aspect); }}")
         if insn == 0x94000002 and bl_over_literal(img.word, pc) is not None:
             stmts.append("return;  /* the next word is data: the callee returned past it */")
         stats.instructions += 1
@@ -748,6 +773,9 @@ def main():
         for line in patches.apply(img, args.patch):
             print(f"patch: {line}", file=sys.stderr)
     progress(0.02)
+    wide = wide_sites(img)
+    if wide:
+        print(f"Fill Screen: {wide} aspect sites", file=sys.stderr)
     fs = discover(img)
     progress(0.08)
     funcs = fs.funcs
@@ -865,6 +893,8 @@ def main():
                 table.append(f'    {{ "{m.name}", {hx(m.base)}, {hx(m.size)}, {{ {bid} }} }},\n')
             table.append("};\n")
             table.append(f"const uint64_t recomp_module_count = {len(img.modules)};\n")
+        if _WIDE:                                    # (what the runtime looks for: game_lib.c game_lib_has_wide)
+            table.append(f'__attribute__((visibility("default"))) const char recomp_game_features[] = "{WIDE_FEATURE}";\n')
         if args.embed_image:
             table.append("\n".join(emit_image(img)) + "\n")
         if chunked:

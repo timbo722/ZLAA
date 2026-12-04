@@ -834,6 +834,42 @@ static void fatal_message(const char *text) {
 }
 #endif
 
+/* Fill Screen, on a screen wider than 16:9 (most phones: 19.5:9 to 20:9): the game's 3D view drawn as wide as the
+ * screen (the game library's aspect sites read recomp_wide_aspect), its HUD laid out in a 16:9 part in the middle (the
+ * HUD's horizontal scale, 2/1280 in main's .rodata, made 2/(720 x aspect)), and the picture stretched over the
+ * screen. Off, or with game code made before Fill Screen: the 16:9 picture with black bars at the sides. */
+static void fill_screen(void *window, const GameImage *img) {
+    int w = 0, h = 0;
+    if (!window || !SDL_GetWindowSizeInPixels(window, &w, &h) || h <= 0) return;
+    double a = (double)w / h;
+    if (a <= 16.0 / 9 * 1.01) return;                /* (16:9, or not wider: nothing to fill) */
+    const char *v = getenv("LAA_FILL_SCREEN");
+    if (v && *v && atoi(v) == 0) { printf("screen: %dx%d: Fill Screen off: black bars at the sides\n", w, h); return; }
+    if (!game_lib_has_wide()) {
+        printf("screen: %dx%d: this game code has no Fill Screen yet (made by an older ZLAA: Build Game): black bars\n", w, h);
+        return;
+    }
+    static const uint8_t row[16] = { 0xcd, 0xcc, 0xcc, 0x3a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80 };   /* 2/1280, 0, 0, -0 */
+    uint8_t *at = NULL;
+    int found = 0;
+    for (int k = 0; k < img->count; k++) {
+        const GameModule *m = &img->mods[k];
+        if (strcmp(m->name, "main") != 0) continue;
+        uint8_t *ro = guest_mem + m->base + m->ro_off;
+        for (uint64_t o = 0; o + sizeof row <= m->ro_size; o += 4)
+            if (memcmp(ro + o, row, sizeof row) == 0) { at = ro + o; found++; }
+    }
+    if (found != 1) {                                /* (not this game's layout: the HUD would be stretched) */
+        printf("screen: %dx%d: the HUD's scale isn't where it was expected (%d found): Fill Screen left off\n", w, h, found);
+        return;
+    }
+    float hud = (float)(2.0 / (720.0 * a));
+    memcpy(at, &hud, sizeof hud);
+    recomp_wide_aspect = (float)a;
+    render_set_fill(1);
+    printf("screen: %dx%d: Fill Screen: aspect %.3f, the HUD laid out 16:9 in the middle\n", w, h, a);
+}
+
 int main(int argc, char **argv) {
     const char *exefs = NULL, *romfs = NULL, *dump = NULL;
 #ifdef LAA_HAVE_UI
@@ -875,7 +911,9 @@ int main(int argc, char **argv) {
             render_on_fatal(fatal_message);
             window = SDL_CreateWindow("ZLAA", 0, 0, SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN);
 #else
-            window = SDL_CreateWindow("ZLAA", 1280, 720, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+            int ww = 1280, wh = 720;                 /* (LAA_WINDOW=WxH: another size, e.g. a phone's shape) */
+            if (getenv("LAA_WINDOW")) sscanf(getenv("LAA_WINDOW"), "%dx%d", &ww, &wh);
+            window = SDL_CreateWindow("ZLAA", ww, wh, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
 #endif
             if (!window) fprintf(stderr, "No window: %s\n", SDL_GetError());
             else if (render_init(window) != 0) { SDL_DestroyWindow(window); window = NULL; }
@@ -983,6 +1021,7 @@ int main(int argc, char **argv) {
 
     /* the player's mods (mods.h): data patches into the loaded modules, romfs folders over the game's */
     mods_patch(&img);
+    fill_screen(window, &img);
     {
         const char *roots[65];
         char merged[4200];

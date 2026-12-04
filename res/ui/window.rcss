@@ -176,6 +176,29 @@ row.fixed {
     opacity: 0.55;
 }
 
+/* a row that belongs to the setting above it (Fill Screen's Build Game): indented, smaller, a line from that setting */
+row.sub {
+    height: 44dp;
+    margin-left: 36dp;
+    padding-left: 12dp;
+}
+
+row.sub key {
+    font-size: 16dp;
+}
+
+row.sub branch {
+    display: block;
+    flex: 0 0 auto;
+    width: 14dp;
+    height: 30dp;
+    margin: -30dp 10dp 0 -26dp;
+    border-left-width: 2dp;
+    border-bottom-width: 2dp;
+    border-color: rgba(var(--text-rgb), 25%);
+    border-bottom-left-radius: 8dp;
+}
+
 row key {
     display: block;
     flex: 1 1 auto;

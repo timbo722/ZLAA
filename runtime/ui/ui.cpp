@@ -67,7 +67,9 @@ const char *const kTabs[] = { "Video", "Input", "Audio", "Interface", "Mods", "A
 /* (named and worded as Dusklight's settings: a title, one short sentence) */
 const std::vector<Setting> kSettings = {
     { "Video", "Console Mode", "LAA_DOCKED", { { "Handheld (720p)", NULL }, { "Docked (1080p)", "1" } }, 0,
-      "Docked renders at up to 1080p: sharper, but uses more power." NEXT_START },
+      "Docked renders at up to 1080p: sharper, but uses more power." },
+    { "Video", "Fill Screen", "LAA_FILL_SCREEN", { { "On", NULL }, { "Off", "0" } }, 0,
+      "On screens wider than 16:9, shows more of the world instead of black bars at the sides." },
     { "Video", "Show FPS Counter", "LAA_SHOW_FPS", { { "Off", NULL }, { "On", "1" } }, 0,
       "Show the frame rate in a corner of the screen." },
     { "Video", "FPS Counter Position", "LAA_FPS_CORNER",
@@ -431,6 +433,21 @@ void update_start_status() {
                       : needs_build ? "<icon class=\"build\" />Build Game" : "<icon class=\"play\" />Play");
 }
 
+/* Fill Screen is on, the screen is wider than 16:9, and the game code is from before Fill Screen (it shows black
+ * bars): Settings says so, with a Build Game row under it (no note on the start screen) */
+bool fill_needs_build() {
+    bool fill = true;                                    /* (the setting as chosen now, or env.txt's) */
+    for (const Setting &st : kSettings)
+        if (strcmp(st.var, "LAA_FILL_SCREEN") == 0) {
+            const char *f = getenv(st.var);
+            fill = fixed[st.var] ? !(f && *f && atoi(f) == 0) : choice_of(st) != 1;
+        }
+    int w = 0, h = 0;
+    char id[17];
+    return fill && window && SDL_GetWindowSizeInPixels(window, &w, &h) && h > 0 && (double)w / h > 16.0 / 9 * 1.01 &&
+           game_lib_find(paths.exefs, paths.game_dir, paths.game_import, id) == 0 && !game_lib_found_wide();
+}
+
 void build_settings();
 int mod_page = -1;                                       /* Mods: the mod whose page is open, or -1: the list */
 std::string mods_rows();
@@ -701,6 +718,8 @@ void build_settings() {
                                  (s.slider ? "<span class=\"slider-value\">" : "<span>") + esc(value) +
                                  "</span><icon class=\"right\"/>") +
                 "</value></row>";
+        if (strcmp(s.var, "LAA_FILL_SCREEN") == 0 && showing == 1 && fill_needs_build())   /* (not over the running game) */
+            rows += "<row id=\"fill-build-row\" class=\"sub\"><branch/><key>Build Game</key><value><icon class=\"build\"/></value></row>";
         if (strcmp(s.var, "LAA_SWAP_FACE") == 0)         /* (Button Remapping: after Button Layout) */
             rows += std::string("<row id=\"remap-row\"><key>Button Remapping</key><value><span>") +
                     (remap_custom() ? "Custom" : "Default") + "</span><icon class=\"right\"/></value></row>";
@@ -1333,11 +1352,27 @@ void show_files_help(const std::string &extra, bool bad) {
     settings_doc->GetElementById("help")->SetInnerRML(h);
 }
 
+/* Settings the game reads only when it starts (Console Mode, Fill Screen): their values then (taken when the pause
+ * menu first opens: nothing has been changed yet), so a change during play says when it applies */
+std::map<std::string, std::string> started_with;
+const char *const kAtStart[] = { "LAA_DOCKED", "LAA_FILL_SCREEN" };
+
+bool changed_since_start(const Setting &s) {
+    if (showing != 2 || !started_with.count(s.var)) return false;
+    int c = choice_of(s);
+    const char *v = c >= 0 ? s.choices[(size_t)c].value : NULL;
+    return started_with[s.var] != (v ? v : "");
+}
+
 void show_help(int row) {
     if (row < 0) return;
     const Setting &s = kSettings[(size_t)row];
     std::string h = "<heading>" + esc(s.name) + "</heading><p>" + esc(s.help) + "</p>";
     if (fixed[s.var]) h += "<p class=\"hint\">Set in env.txt (" + std::string(s.var) + "): remove the line there to choose it here.</p>";
+    if (changed_since_start(s)) h += "<p class=\"hint\">Change will take effect when the game is restarted.</p>";
+    if (strcmp(s.var, "LAA_FILL_SCREEN") == 0 && fill_needs_build())
+        h += std::string("<p class=\"hint\">Fill Screen needs Build Game") +
+             (showing == 1 ? "." : " (in Settings on the start screen).") + "</p>";
     settings_doc->GetElementById("help")->SetInnerRML(h);
 }
 
@@ -1387,6 +1422,11 @@ public:
             if (e && e->GetId().rfind("remap-", 0) == 0) { show_remap_help(); return; }
             if (e && mod_row_of(e) >= 0) { show_mod_help(mod_row_of(e)); return; }
             if (e && e->GetId().rfind("mod-", 0) == 0) { show_mods_help(e->GetId()); return; }
+            if (e && e->GetId() == "fill-build-row") {  /* (Fill Screen's help, which says why) */
+                for (size_t i = 0; i < kSettings.size(); i++)
+                    if (strcmp(kSettings[i].var, "LAA_FILL_SCREEN") == 0) show_help((int)i);
+                return;
+            }
             if (e && e->GetId() == "files-row") show_files_help("", false);
             else if (e && e->GetId() == "space-row") show_space_help();
             else if (e && (e->GetId() == "export-row" || e->GetId() == "import-row")) show_saves_help(e->GetId() == "import-row");
@@ -1444,6 +1484,7 @@ public:
                 return;
             }
             if (id == "files-row") { choose_game_files(); return; }
+            if (id == "fill-build-row") { close_settings(); open_build(); return; }
             if (id == "space-row") { free_up_space(); return; }
             if (id == "export-row") { start_export(); return; }
             if (id == "import-row") { start_import(); return; }
@@ -1606,6 +1647,8 @@ extern "C" int ui_skip_start(void) {
 }
 
 extern "C" void ui_pause(void) {
+    if (started_with.empty())                            /* (the values the game started with) */
+        for (const char *var : kAtStart) started_with[var] = getenv(var) ? getenv(var) : "";
     showing = 2;
     result = UI_NONE;
     pause_doc->Show();
