@@ -842,7 +842,9 @@ static void fill_screen(void *window, const GameImage *img) {
     int w = 0, h = 0;
     if (!window || !SDL_GetWindowSizeInPixels(window, &w, &h) || h <= 0) return;
     double a = (double)w / h;
-    if (a <= 16.0 / 9 * 1.01) return;                /* (16:9, or not wider: nothing to fill) */
+    const char *fa = getenv("LAA_FILL_ASPECT");      /* (test: as if the screen were this wide, e.g. 2.22 = 20:9) */
+    if (fa && atof(fa) > 0) a = atof(fa);
+    if (a <= 16.0 / 9 * 1.01) return;               /* (16:9, or not wider: nothing to fill) */
     const char *v = getenv("LAA_FILL_SCREEN");
     if (v && *v && atoi(v) == 0) { printf("screen: %dx%d: Fill Screen off: black bars at the sides\n", w, h); return; }
     if (!game_lib_has_wide()) {
