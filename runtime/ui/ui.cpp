@@ -1329,7 +1329,7 @@ void show_space_help() {
     settings_doc->GetElementById("help")->SetInnerRML(
         "<heading>Free Up Space</heading><p>Removes what ZLAA no longer needs: what is left of a finished or "
         "stopped build, the unpacked build tools (unpacked again when needed), and game code from older versions of "
-        "the app. Your saves and the game code in use are kept.</p>");
+        "the app. Your saves and game code are not erased.</p>");
 }
 
 /* The game files' folder, short: "LADump/1.0.1" in the device's storage, "App folder" for the app's own */

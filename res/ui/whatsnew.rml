@@ -10,10 +10,10 @@
         <heading class="window-title"><icon class="news" />What's New</heading>
         <p id="news-version" class="hint" />
         <news-list>
-            <news-item><dot />Mods: add them and turn them on or off (Settings › Mods). Add mods as .zip, .rar or .7z files.</news-item>
-            <news-item><dot />Build Game is about twice as fast.</news-item>
-            <news-item><dot />A controller works again after reconnecting.</news-item>
-            <news-item><dot />Bug fixes and security improvements.</news-item>
+            <news-item><dot />Mods that change the game's code (ex: Ultrawide) now work after Build Game.</news-item>
+            <news-item><dot />Fill Screen: on wide screens, see more of the world instead of black bars (Settings › Video).</news-item>
+            <news-item><dot />Build Game is much faster when you build again.</news-item>
+            <news-item><dot />Bug fixes.</news-item>
         </news-list>
         <menu-list>
             <button id="news-ok">OK</button>
