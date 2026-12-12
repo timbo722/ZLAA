@@ -428,6 +428,18 @@ static int translate(const char *gen) {
 }
 
 /* ---- 3. compile: a few at once, fewer when the device is warm ---- */
+/* FNV-1a (64 bits) of a file's bytes, 0 if it can't be read: what an object was compiled from (.hashes) */
+static uint64_t file_hash(const char *path) {
+    static char buf[1 << 20];
+    uint64_t h = 0xcbf29ce484222325ull;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    for (ssize_t r; (r = read(fd, buf, sizeof buf)) > 0;)
+        for (ssize_t k = 0; k < r; k++) h = (h ^ (uint8_t)buf[k]) * 0x100000001b3ull;
+    close(fd);
+    return h;
+}
+
 static int newer(const char *a, const char *b) {     /* a exists and is newer than b */
     struct stat sa, sb;
     return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_mtime >= sb.st_mtime;
@@ -453,17 +465,57 @@ static int compile_all(const char *gen, const char *obj) {
         bytes[i] = stat(p, &st) == 0 ? (double)st.st_size : 1000;
         total_bytes += bytes[i];
     }
-    char obj_stamp[4400], have[96];                  /* (objects from another toolchain or game: none kept) */
+    /* (objects from another toolchain, game or compiler options: none kept) */
+    static const char *const flags[] = { "-target", "aarch64-linux-musl", "-mcpu=generic+v8_2a", "-O2", "-g0", "-fPIC",
+        "-fwrapv", "-ffp-contract=off", "-fno-math-errno", "-w", "-fvisibility=hidden",
+        "-fno-vectorize", "-fno-slp-vectorize", "-mllvm", "-enable-misched=false", "-mllvm",
+        "-enable-post-misched=false",                /* (as CMakeLists.txt: ~20% faster, as fast) */
+        "-mllvm", "-global-isel", "-mllvm", "-global-isel-abort=0",   /* (GlobalISel: -8%, as fast) */
+        "-fdata-sections", "-ffunction-sections", "-funwind-tables" };
+    enum { NFLAGS = sizeof flags / sizeof *flags };
+    uint64_t fh = 0xcbf29ce484222325ull;
+    for (int k = 0; k < NFLAGS; k++)
+        for (const char *p = flags[k]; ; p++) { fh = (fh ^ (uint8_t)*p) * 0x100000001b3ull; if (!*p) break; }
+    char obj_stamp[4400], have[160], want[160];
     snprintf(obj_stamp, sizeof obj_stamp, "%s/.stamp", obj);
+    snprintf(want, sizeof want, "%s %016llx", stamp, (unsigned long long)fh);
     read_text(obj_stamp, have, sizeof have);
-    if (strcmp(have, stamp) != 0) {                  /* (and zig's own cache of compiled files with them) */
+    if (strcmp(have, want) != 0) {                   /* (and zig's own cache of compiled files with them) */
         char cache[4400];
         snprintf(cache, sizeof cache, "%s/zigcache", work_dir);
         remove_tree(obj);
         remove_tree(cache);
     }
     make_dirs(obj);
-    write_text(obj_stamp, stamp);
+    write_text(obj_stamp, want);
+
+    /* The objects a finished build kept (its C is deleted) and what each was compiled from (.hashes: "name hash"):
+     * a file whose C is the same again is not compiled again - after an update that changed a few files, or with
+     * other code mods, only those are. Objects of files that aren't there any more go (the link takes every .o). */
+    static uint64_t was[512], now_h[512];
+    char hashes[4400];
+    snprintf(hashes, sizeof hashes, "%s/.hashes", obj);
+    memset(was, 0, sizeof was);
+    FILE *hf = fopen(hashes, "r");
+    if (hf) {
+        char name[128];
+        unsigned long long h;
+        while (fscanf(hf, "%127s %llx", name, &h) == 2)
+            for (int i = 0; i < n; i++)
+                if (strcmp(name, sources[i]) == 0) was[i] = h;
+        fclose(hf);
+    }
+    if ((d = opendir(obj))) {
+        while ((e = readdir(d))) {
+            size_t l = strlen(e->d_name);
+            if (l < 3 || strcmp(e->d_name + l - 2, ".o") != 0) continue;
+            int known = 0;
+            for (int i = 0; i < n && !known; i++) known = strlen(sources[i]) == l && strncmp(sources[i], e->d_name, l - 2) == 0;
+            if (!known) { char p[4400]; snprintf(p, sizeof p, "%s/%s", obj, e->d_name); unlink(p); }
+        }
+        closedir(d);
+    }
+    int reused = 0;
     Job running[8];
     int nrun = 0, next = 0, done = 0, failed = 0, paused = 0;
     char log[4400], src[4400], out[4400], inc_gen[4400], inc_rt[4400], abi[200];
@@ -493,14 +545,27 @@ static int compile_all(const char *gen, const char *obj) {
             if (strcmp(name, "game_abi.c") == 0) snprintf(src, sizeof src, "%s/runtime/%s", tool_dir, name);
             else snprintf(src, sizeof src, "%s/%s", gen, name);
             snprintf(out, sizeof out, "%s/%.*s.o", obj, (int)(strlen(name) - 2), name);
-            if (newer(out, src)) { done++; done_bytes += file_bytes; continue; }   /* (compiled before the app closed) */
-            char *argv[] = { "zig", "cc", "-target", "aarch64-linux-musl", "-mcpu=generic+v8_2a", "-O2", "-g0", "-fPIC",
-                             "-fwrapv", "-ffp-contract=off", "-fno-math-errno", "-w", "-fvisibility=hidden",
-                             "-fno-vectorize", "-fno-slp-vectorize", "-mllvm", "-enable-misched=false", "-mllvm",
-                             "-enable-post-misched=false",          /* (as CMakeLists.txt: ~20% faster, as fast) */
-                             "-mllvm", "-global-isel", "-mllvm", "-global-isel-abort=0",   /* (GlobalISel: -8%, as fast) */
-                             "-fdata-sections", "-ffunction-sections", "-funwind-tables", abi, inc_gen, inc_rt,
-                             "-c", src, "-o", out, NULL };
+            int at = next - 1;
+            now_h[at] = file_hash(src);
+            struct stat ost;
+            int have_obj = stat(out, &ost) == 0;
+            if (have_obj && (newer(out, src) || (now_h[at] && now_h[at] == was[at]))) {   /* (compiled before the app */
+                done++; done_bytes += file_bytes; reused++;                              /*  closed, or the same C) */
+                continue;
+            }
+            char *argv[NFLAGS + 12];
+            int argc = 0;
+            argv[argc++] = "zig";
+            argv[argc++] = "cc";
+            for (int k = 0; k < NFLAGS; k++) argv[argc++] = (char *)flags[k];
+            argv[argc++] = abi;
+            argv[argc++] = inc_gen;
+            argv[argc++] = inc_rt;
+            argv[argc++] = "-c";
+            argv[argc++] = src;
+            argv[argc++] = "-o";
+            argv[argc++] = out;
+            argv[argc] = NULL;
             pid_t pid = run("libzig.so", argv, log, NULL);
             if (pid < 0) { failed = 1; fail("couldn't start the compiler", NULL); break; }
             running[nrun].pid = pid;
@@ -529,7 +594,13 @@ static int compile_all(const char *gen, const char *obj) {
         if (cancel || failed) { kill(-running[i].pid, SIGCONT); kill(-running[i].pid, SIGTERM); }
         finished(running[i].pid, 1);
     }
-    return cancel || failed ? -1 : 0;
+    if (cancel || failed) return -1;
+    if ((hf = fopen(hashes, "w"))) {                 /* (all compiled: what each object is from) */
+        for (int i = 0; i < n; i++) fprintf(hf, "%s %016llx\n", sources[i], (unsigned long long)now_h[i]);
+        fclose(hf);
+    }
+    printf("build: compiled %d files, %d the same as before (kept)\n", n - reused, reused);
+    return 0;
 }
 
 /* ---- 4. link ---- */
@@ -607,8 +678,8 @@ static void *build_thread(void *arg) {
     if (ok) {
         printf("build: %s made in %.0f s\n", lib_file, now_s() - t0);
         if (*code_key) remove_other_mod_libs();
-        remove_tree(gen);                             /* (~700 MB of C, the objects and zig's cache: not needed */
-        remove_tree(obj);                             /*  any more) */
+        remove_tree(gen);                             /* (~700 MB of C and zig's cache: not needed any more; the */
+                                                      /*  objects stay, ~250 MB: the next build compiles only what changed) */
         char cache[4400];
         snprintf(cache, sizeof cache, "%s/zigcache", work_dir);
         remove_tree(cache);
