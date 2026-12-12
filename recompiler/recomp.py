@@ -370,6 +370,7 @@ def recompile_function(img, funcs, start, name, size, stats, comments=True):
         uses = first_uses(plain)
         FUNC_INFO[cname(start)] = (follows_abi(plain, uses), re.search(r"\bst64\(c, .*\bX(19|2[0-8])\)", text) is not None,
                                    set(re.findall(r"\b(f_[0-9a-f]+)\(c\)", text)), reads_scratch(uses[0]))
+        return None                                  # (the first pass wants only FUNC_INFO, not the C)
     body = [unroll_lanes(l) for l in body]
     decls, body = cache_registers(body) if cache else ([], body)
     out = [f"/* {name} */", f"void {cname(start)}(CPU *c) {{"]
