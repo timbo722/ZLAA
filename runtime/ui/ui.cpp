@@ -1094,6 +1094,9 @@ void show_mod_help(int i) {
             h += std::string("<p class=\"hint\">") + (m->on ? "Choose" : "After turning it on, choose") +
                  " Build Game on the start screen.</p>";
     }
+    if (m->sets_width)                                   /* (an Ultrawide mod: fixed width, slow culling patch) */
+        h += "<p class=\"hint\">Fill Screen already fits the game to your screen. This mod forces 32:9, which looks "
+             "squeezed on most phones and runs slower.</p>";
     if (m->patch_files && !m->data_patches && !m->code_files && !m->not_needed)
         h += "<p class=\"bad\">Patch is meant for another version of the game.</p>";
     if (!m->files && !m->patch_files) h += "<p class=\"bad\">Invalid/Nonexistent romfs/exefs.</p>";

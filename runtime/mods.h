@@ -34,6 +34,7 @@ typedef struct {
     int data_patches, code_files; /* data patches applied; patch files that change code (built into the game code) */
     int other_files;              /* patch files for another version of the game (or unreadable) */
     int not_needed;               /* code patch files ZLAA recognises and doesn't need (the 60 fps patch) */
+    int sets_width;               /* code patch files that set the game's width (Ultrawide mods: Fill Screen does it) */
 } Mod;
 
 const char *mods_folder(void);

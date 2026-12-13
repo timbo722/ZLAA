@@ -720,6 +720,18 @@ static int is_fps60(const GameModule *gm, const PatchFile *f) {
     return 0;
 }
 
+/* Patches that set the game's width themselves (the GameBanana Ultrawide mods): they change the instruction that loads
+ * the projection's aspect, the one Fill Screen reads (recomp.py WIDE_SITES). Still built in: the help says Fill Screen
+ * does the same */
+static int sets_width(const GameModule *gm, const PatchFile *f) {
+    char id[17];
+    for (int b = 0; b < 8; b++) sprintf(id + 2 * b, "%02X", gm->build_id[b]);
+    if (strcmp(id, "AE16F71E002AF8CB") != 0 && strcmp(id, "909E904AF78AC1B8") != 0) return 0;
+    for (int k = 0; k < f->n; k++)
+        if (f->p[k].off < 0x1092C + 4 && f->p[k].off + f->p[k].len > 0x1092C) return 1;
+    return 0;
+}
+
 /* What a patch file does with these game files */
 enum { PF_DATA, PF_CODE, PF_NOT_NEEDED, PF_OTHER, PF_BAD };
 
@@ -791,7 +803,7 @@ void mods_code_built_in(int yes) { code_built_in = yes; }
 
 /* One mod's patch files against the game's modules: data patches written into memory (dry = 0), or only counted (the menu) */
 static void patch_mod(Mod *m, const GameImage *img, int dry) {
-    m->data_patches = m->code_files = m->other_files = m->not_needed = 0;
+    m->data_patches = m->code_files = m->other_files = m->not_needed = m->sets_width = 0;
     int n;
     char **names = patch_names(m->exefs, &n);
     for (int i = 0; i < n; i++) {
@@ -810,6 +822,7 @@ static void patch_mod(Mod *m, const GameImage *img, int dry) {
             if (!dry) printf("mods: %s: %s is the 60 fps patch: not needed (ZLAA keeps the game at 60 fps)\n", m->name, names[i]);
         } else if (kind == PF_CODE) {
             m->code_files++;
+            m->sets_width += sets_width(gm, &f);
             if (!dry) printf("mods: %s: %s changes the game's code (%d patches): %s\n", m->name, names[i], f.n,
                              code_built_in == 1 ? "built into the game code" : "not built into the game code yet "
                              "(Build Game): skipped");
