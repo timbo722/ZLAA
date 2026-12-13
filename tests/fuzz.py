@@ -28,6 +28,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "recompiler"))
 from arm64 import Translator, Unsupported, branch_info  # noqa: E402
+from simd import VEC_HELPERS  # noqa: E402
 
 import capstone  # noqa: E402
 from unicorn import Uc, UcError, UC_ARCH_ARM64, UC_MODE_ARM  # noqa: E402
@@ -310,7 +311,7 @@ int main(int argc, char **argv) {
 
 def build_and_run_ours(words, states, stores, workdir, cc):
     tr = Translator(_Ctx())
-    lines = [HARNESS]
+    lines = [HARNESS, VEC_HELPERS]
     for k, w in enumerate(words):
         stmts = tr.translate(w, CODE_BASE + 4 * k)
         lines.append(f"static void t{k}(CPU *c) {{ {' '.join(stmts)} }}")
