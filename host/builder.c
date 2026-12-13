@@ -54,7 +54,8 @@ static volatile int cancel;
 static int worker;                                   /* a build thread is running, up to its last line (under lock) */
 static char exefs_dir[4096], game_dir[4096], lib_dir[4096], files_dir[4096], tool_dir[4200], work_dir[4200], log_dir[4200];
 static char game_id[17];
-static char stamp[96];                               /* "<game id> <toolchain id>": what translated C and objects are for */
+static char stamp[96];                               /* "<game id> <toolchain id>": what translated C is for */
+static char obj_for[96];                             /* "<game id> <compile id>": what compiled files are for */
 static char lib_file[64];                            /* "libgame-<id>.so", or with code mods "libgame-<id>-<key>.so" */
 static char code_key[9];                             /* the code mods' key (mods_code), "" without */
 static char *code_patches[64];                       /* their patch files, written into the game before translating */
@@ -151,7 +152,11 @@ static int unpack_toolchain(void) {
     want[n] = 0;
     want[strcspn(want, "\r\n")] = 0;
     if (!want[0]) return fail("this app has no toolchain to build the game code with", NULL);
-    snprintf(stamp, sizeof stamp, "%s %s", game_id, want);   /* (another app version: everything made again) */
+    char *compile_id = strchr(want, ' ');            /* ("<id> <compile id>": the second changes only with zig or the
+                                                        headers; a new recompiler alone keeps the compiled files) */
+    if (compile_id) *compile_id++ = 0;
+    snprintf(stamp, sizeof stamp, "%s %s", game_id, want);   /* (another app version: everything translated again) */
+    snprintf(obj_for, sizeof obj_for, "%s %s", game_id, compile_id && *compile_id ? compile_id : want);
     snprintf(path, sizeof path, "%s/id", tool_dir);
     read_text(path, have, sizeof have);
     if (strcmp(want, have) == 0) return 0;
@@ -478,7 +483,7 @@ static int compile_all(const char *gen, const char *obj) {
         for (const char *p = flags[k]; ; p++) { fh = (fh ^ (uint8_t)*p) * 0x100000001b3ull; if (!*p) break; }
     char obj_stamp[4400], have[160], want[160];
     snprintf(obj_stamp, sizeof obj_stamp, "%s/.stamp", obj);
-    snprintf(want, sizeof want, "%s %016llx", stamp, (unsigned long long)fh);
+    snprintf(want, sizeof want, "%s %016llx", obj_for, (unsigned long long)fh);
     read_text(obj_stamp, have, sizeof have);
     if (strcmp(have, want) != 0) {                   /* (and zig's own cache of compiled files with them) */
         char cache[4400];

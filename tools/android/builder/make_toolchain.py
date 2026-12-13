@@ -12,7 +12,8 @@ and writes <android dir>/toolchain/out/:
   builder.tar   the rest (made the same way from the same files: no dates in it), extracted by the app on first use: Python's standard library (py/stdlib.zip, without
          its tests and GUI tools) and the few extension modules the recompiler needs (py/lib-dynload), the parts of
          zig's library a C compile needs (zig/lib), the recompiler (recompiler/*.py) and the headers the generated
-         code is compiled against (runtime/); plus builder.id, which changes when any of it does
+         code is compiled against (runtime/); plus builder.id: "<id> <compile id>", the first changes when any of it
+         does, the second only with what compiled files depend on (zig, the headers)
 Nothing of the game: the player's own dump is translated and compiled on their device.
 """
 import hashlib
@@ -69,7 +70,12 @@ def main():
     tar_buf = io.BytesIO()
     tar = tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.USTAR_FORMAT)   # (plain headers: builder.c reads them)
 
+    compile_id = hashlib.sha256(ZIG[1].encode())   # (what compiled files depend on: zig and the headers, not the
+                                                   #  recompiler or Python: builder.c keeps them while it is the same)
+
     def add(name, data, mode=0o644):
+        if name.startswith(("zig/", "runtime/")):
+            compile_id.update(name.encode() + b"\0" + data)
         info = tarfile.TarInfo(name)
         info.size = len(data)
         info.mode = mode
@@ -130,7 +136,8 @@ def main():
     tar.close()
     data = tar_buf.getvalue()
     open(os.path.join(out, "builder.tar"), "wb").write(data)
-    open(os.path.join(out, "builder.id"), "w").write(hashlib.sha256(data).hexdigest()[:16] + "\n")
+    open(os.path.join(out, "builder.id"), "w").write(hashlib.sha256(data).hexdigest()[:16] + " " +
+                                                    compile_id.hexdigest()[:16] + "\n")
     print("toolchain: %s (builder.tar %.1f MB)" % (out, len(data) / 1e6))
 
 
