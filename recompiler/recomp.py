@@ -20,6 +20,8 @@ import argparse
 import os
 import sys
 import time
+import marshal
+import zlib
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,6 +83,14 @@ class Stats:
         self.unsupported_funcs = 0
         self.bad_jumps = 0                 # direct jumps to an address that isn't a known function start
         self.unknown_br_funcs = 0          # functions with a BR that could land anywhere (all instructions labels)
+
+    def add(self, o):
+        self.instructions += o.instructions
+        self.unsupported.update(o.unsupported)
+        self.unsupported_why.update(o.unsupported_why)
+        self.unsupported_funcs += o.unsupported_funcs
+        self.bad_jumps += o.bad_jumps
+        self.unknown_br_funcs += o.unknown_br_funcs
 
 
 class FuncContext:
@@ -304,6 +314,13 @@ def _br_targets(img, funcs, start, size, br_pc):
 
 
 def recompile_function(img, funcs, start, name, size, stats, comments=True):
+    """The function's C (lines)"""
+    return finish_function(translate_function(img, funcs, start, name, size, stats, comments))
+
+
+def translate_function(img, funcs, start, name, size, stats, comments=True):
+    """The function's instructions as C statements, before the register caching: (name, start, has_br, cache, body).
+    Both passes need it: the chunked first pass keeps it for the second (main: emit), which then only finishes it."""
     words = [img.word(pc) for pc in range(start, start + size, 4)]
     # Pass 1: which addresses are branch targets inside this function? Where do its BRs go?
     labels, has_br, br_cases = set(), False, set()
@@ -364,13 +381,25 @@ def recompile_function(img, funcs, start, name, size, stats, comments=True):
     # (not in big functions where an indirect jump could land on any instruction, where every
     # instruction is an entry point and the C compiler spills the locals everywhere, nor in huge ones)
     cache = not os.environ.get("RECOMP_NO_REGISTER_CACHE") and size // 4 <= CACHE_MAX_INSNS and not (len(br_cases) > 300)
-    if COLLECT_ABI:
-        plain = [_REG_RE.sub(_local, l) for l in body]
-        text = "\n".join(plain)
-        uses = first_uses(plain)
-        FUNC_INFO[cname(start)] = (follows_abi(plain, uses), re.search(r"\bst64\(c, .*\bX(19|2[0-8])\)", text) is not None,
-                                   set(re.findall(r"\b(f_[0-9a-f]+)\(c\)", text)), reads_scratch(uses[0]))
-        return None                                  # (the first pass wants only FUNC_INFO, not the C)
+    return name, start, has_br, cache, body
+
+
+_DISASM_RE = re.compile(r"    /\* [0-9a-f]+: ")       # (translate_function's comments=True lines)
+
+
+def collect_info(t):
+    """First pass: FUNC_INFO for one translated function (translate_function)"""
+    _, start, _, _, body = t
+    plain = [_REG_RE.sub(_local, l) for l in body if not _DISASM_RE.match(l)]   # (not the disassembly comments)
+    text = "\n".join(plain)
+    uses = first_uses(plain)
+    FUNC_INFO[cname(start)] = (follows_abi(plain, uses), re.search(r"\bst64\(c, .*\bX(19|2[0-8])\)", text) is not None,
+                               set(re.findall(r"\b(f_[0-9a-f]+)\(c\)", text)), reads_scratch(uses[0]))
+
+
+def finish_function(t):
+    """Second pass: a translated function's C, its registers cached in locals (needs NON_ABI / SCRATCH_IN)"""
+    name, start, has_br, cache, body = t
     body = [unroll_lanes(l) for l in body]
     decls, body = cache_registers(body) if cache else ([], body)
     out = [f"/* {name} */", f"void {cname(start)}(CPU *c) {{"]
@@ -404,7 +433,6 @@ NON_ABI = set()           # functions that read X19-X29 before saving or setting
 SCRATCH_IN = set()
 SCRATCH_REGS = {f"X{n}" for n in range(9, 18)}
 FUNC_INFO = {}            # first pass: name -> (keeps the convention itself, saves X19-X28, direct callees)
-COLLECT_ABI = False
 
 
 def find_non_abi():
@@ -766,7 +794,7 @@ def main():
         if args.progress:
             print(f"progress {x:.3f}", flush=True)
 
-    # (the shares are the steps' times: loading ~2%, finding the functions ~6%, the first pass ~57%, writing the C ~35%)
+    # (the shares are the steps' times: loading ~2%, finding the functions ~6%, the first pass ~67%, writing the C ~24%)
     t0 = time.time()
     img = load(args.input, args.base)
     if args.patch:                                   # (before anything reads the code)
@@ -811,31 +839,10 @@ def main():
         out_f.write('#include "recomp_runtime.h"\n\n')
         out_f.writelines(f"void {cname(a)}(CPU *c);\n" for a in funcs)
 
-    # First pass: which functions keep the calling convention
-    def collect(part):
-        global COLLECT_ABI
-        COLLECT_ABI = True
-        FUNC_INFO.clear()
-        for addr, (name, size) in part:
-            recompile_function(img, funcs, addr, name, size, Stats(), False)
-        COLLECT_ABI = False
-        return dict(FUNC_INFO)
-
-    t_abi = time.time()
-    infos = fork_map(jobs, [items[i:i + 500] for i in range(0, len(items), 500)], collect,
-                     lambda f: progress(0.08 + 0.57 * f), args.output)
-    FUNC_INFO.clear()
-    for d in infos:
-        FUNC_INFO.update(d)
-    find_non_abi()
-    FUNC_INFO.clear()
-    print(f"  {len(NON_ABI)} functions don't keep the calling convention, {len(SCRATCH_IN)} may read a scratch "
-          f"register their caller set ({time.time() - t_abi:.0f} s to find them)", file=sys.stderr)
-
-    # Second pass: the C
-    chunk_names = []
+    # The chunks of the C files (chunked output): both passes work through them
+    groups = []
     if chunked:
-        groups, cur, n = [], [], 0
+        cur, n = [], 0
         for item in items:
             cur.append(item)
             n += item[1][1] // 4
@@ -845,22 +852,54 @@ def main():
         if cur:
             groups.append(cur)
 
+    run_id = os.getpid()                             # (this process's: the workers have their own)
+
+    def kept(index):                                 # (a chunk's translation, from the first pass to the second)
+        return os.path.join(args.output, f".recomp-translated-{run_id}-{index:04d}")
+
+    # First pass: which functions keep the calling convention. Chunked, it keeps each chunk's translation in a file
+    # (zlib: ~1/5 of the C's size) for the second pass, which then doesn't translate again: -25% time; the memory
+    # stays one chunk per worker
+    def collect(task):
+        index, part = task
+        FUNC_INFO.clear()
+        st = Stats()
+        ts = [translate_function(img, funcs, addr, name, size, st, comments if chunked else False) for addr, (name, size) in part]
+        for t in ts:
+            collect_info(t)
+        if chunked:
+            with open(kept(index), "wb") as f:
+                f.write(zlib.compress(marshal.dumps(ts), 1))
+        return dict(FUNC_INFO), st
+
+    t_abi = time.time()
+    tasks = list(enumerate(groups)) if chunked else list(enumerate(items[i:i + 500] for i in range(0, len(items), 500)))
+    infos = fork_map(jobs, tasks, collect, lambda f: progress(0.08 + 0.67 * f), args.output)
+    FUNC_INFO.clear()
+    for d, _ in infos:
+        FUNC_INFO.update(d)
+    find_non_abi()
+    FUNC_INFO.clear()
+    print(f"  {len(NON_ABI)} functions don't keep the calling convention, {len(SCRATCH_IN)} may read a scratch "
+          f"register their caller set ({time.time() - t_abi:.0f} s to find them)", file=sys.stderr)
+
+    # Second pass: the C
+    chunk_names = []
+    if chunked:
+        for _, st in infos:                          # (the instructions were counted in the first pass)
+            stats.add(st)
+
         def emit(task):
-            index, part = task
-            st = Stats()
-            codes = ["\n".join(recompile_function(img, funcs, a, nm, sz, st, comments)) + "\n\n" for a, (nm, sz) in part]
+            index, _ = task
+            with open(kept(index), "rb") as f:
+                ts = marshal.loads(zlib.decompress(f.read()))
+            os.remove(kept(index))
+            codes = ["\n".join(finish_function(t)) + "\n\n" for t in ts]
             name = f"funcs_{index:04d}.c"
             write_chunk(name, codes)
-            return name, st
+            return name
 
-        for name, st in fork_map(jobs, list(enumerate(groups)), emit, lambda f: progress(0.65 + 0.34 * f), args.output):
-            chunk_names.append(name)
-            stats.instructions += st.instructions
-            stats.unsupported.update(st.unsupported)
-            stats.unsupported_why.update(st.unsupported_why)
-            stats.unsupported_funcs += st.unsupported_funcs
-            stats.bad_jumps += st.bad_jumps
-            stats.unknown_br_funcs += st.unknown_br_funcs
+        chunk_names = fork_map(jobs, list(enumerate(groups)), emit, lambda f: progress(0.75 + 0.24 * f), args.output)
     else:
         for k, (addr, (name, size)) in enumerate(items):
             code = "\n".join(recompile_function(img, funcs, addr, name, size, stats, comments)) + "\n\n"
@@ -872,7 +911,8 @@ def main():
     if chunked:
         # Remove chunks left over from an earlier run that produced more of them
         for old in os.listdir(args.output):
-            if old.startswith("funcs_") and old.endswith(".c") and old not in chunk_names:
+            if (old.startswith("funcs_") and old.endswith(".c") and old not in chunk_names) or \
+                    old.startswith((".recomp-translated-", ".recomp-worker-")):   # (and an interrupted run's leftovers)
                 os.remove(os.path.join(args.output, old))
         # The list of generated files, for CMakeLists.txt, and the build id of main (the first 8
         # bytes in hex): the game library is libgame-<that>.so, how the runtime finds it (game_lib.c)
