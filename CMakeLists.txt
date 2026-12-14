@@ -91,7 +91,7 @@ add_library(recomp_runtime STATIC runtime/recomp_runtime.c runtime/recomp_crypto
             runtime/ipc.c runtime/services/sm.c runtime/services/lm.c
             runtime/services/applet.c runtime/services/apm.c
             runtime/services/misc.c runtime/services/nvdrv.c runtime/gpu/gpu.c
-            runtime/services/time.c runtime/services/fs.c runtime/romfs.c runtime/mods.c runtime/mod_files.c
+            runtime/services/time.c runtime/services/fs.c runtime/romfs.c runtime/mods.c runtime/mod_files.c runtime/cheats.c
             runtime/services/acc.c runtime/services/set.c
             runtime/services/hid.c runtime/services/vi.c
             runtime/services/pl.c runtime/services/audio.c

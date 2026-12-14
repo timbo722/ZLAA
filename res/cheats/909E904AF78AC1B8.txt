@@ -1,0 +1,127 @@
+Link's Awakening (Switch) cheats, built into ZLAA. Atmosphere's cheat format. The memory addresses come from
+codes shared by the Switch cheat community (DeBlackdeath, retroboy and others, gathered by switch-cheats-db); they
+are the same in versions 1.0.0, 1.0.1 and 1.1.0.
+
+[Max Hearts]
+# 20 hearts all the time
+01000000 01CC0764 00000050
+
+[Infinite Rupees]
+# Rupees kept at 999
+02000000 01CC0760 000003E7
+
+[Infinite Magic Powder]
+# Magic Powder kept at 20
+01000000 01CC0780 00000014
+
+[Infinite Bombs]
+# Bombs kept at 30
+01000000 01CC077E 0000001E
+
+[Infinite Arrows]
+# Arrows kept at 30
+01000000 01CC077F 0000001E
+
+[Infinite Small Keys]
+# Endless supply of small keys in every dungeon
+01000000 01CBB300 00000001
+01000000 01CBB310 00000001
+01000000 01CBB320 00000001
+01000000 01CBB330 00000001
+01000000 01CBB340 00000001
+01000000 01CBB350 00000001
+01000000 01CBB360 00000001
+01000000 01CBB370 00000001
+01000000 01CBB380 00000001
+01000000 01CBB3A0 00000001
+01000000 01CBB3C0 00000001
+01000000 01CBB3E0 00000001
+01000000 01CBB420 00000001
+
+[All Dungeon Items]
+# Every dungeon's map, compass, Nightmare Key and Stone Beak
+01000000 01CBB301 0000000F
+01000000 01CBB311 0000000F
+01000000 01CBB321 0000000F
+01000000 01CBB331 0000000F
+01000000 01CBB341 0000000F
+01000000 01CBB351 0000000F
+01000000 01CBB361 0000000F
+01000000 01CBB371 0000000F
+01000000 01CBB381 0000000F
+01000000 01CBB3A1 0000000F
+01000000 01CBB3C1 0000000F
+01000000 01CBB3E1 0000000F
+01000000 01CBB421 0000000F
+
+[All Figures]
+# All 10 trendy game figures
+02000000 01CC07C8 000003FF
+
+[No Deaths on the File]
+# Death count stays at 0
+01000000 01CC05A4 00000000
+
+[Invincible]
+# No damage
+580F0000 01CC8B50
+580F1000 000014C0
+580F1000 00001710
+780F0000 000007F0
+640F0000 00000000 40000000
+
+[Trading Item: Yoshi Doll]
+# Trading item set to Yoshi Doll
+01000000 01CC077A 00000001
+
+[Trading Item: Ribbon]
+# Trading item set to Ribbon
+01000000 01CC077A 00000002
+
+[Trading Item: Dog Food]
+# Trading item set to Dog Food
+01000000 01CC077A 00000003
+
+[Trading Item: Bananas]
+# Trading item set to Bananas
+01000000 01CC077A 00000004
+
+[Trading Item: Stick]
+# Trading item set to Stick
+01000000 01CC077A 00000005
+
+[Trading Item: Honeycomb]
+# Trading item set to Honeycomb
+01000000 01CC077A 00000006
+
+[Trading Item: Pineapple]
+# Trading item set to Pineapple
+01000000 01CC077A 00000007
+
+[Trading Item: Hibiscus]
+# Trading item set to Hibiscus
+01000000 01CC077A 00000008
+
+[Trading Item: Goat's Letter]
+# Trading item set to Goat's Letter
+01000000 01CC077A 00000009
+
+[Trading Item: Broom]
+# Trading item set to Broom
+01000000 01CC077A 0000000A
+
+[Trading Item: Fishing Hook]
+# Trading item set to Fishing Hook
+01000000 01CC077A 0000000B
+
+[Trading Item: Necklace]
+# Trading item set to Necklace
+01000000 01CC077A 0000000C
+
+[Trading Item: Mermaid's Scale]
+# Trading item set to Mermaid's Scale
+01000000 01CC077A 0000000D
+
+[Trading Item: Magnifying Lens]
+# Trading item set to Magnifying Lens
+01000000 01CC077A 0000000E

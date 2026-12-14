@@ -65,6 +65,8 @@ static int main_build_id(const char *exefs_dir, char hex[17]) {
     return 0;
 }
 
+int game_lib_build_id(const char *exefs_dir, char id[17]) { return main_build_id(exefs_dir, id); }
+
 /* src -> dst through dst.tmp (a half-copied library is never opened), read-only, with src's
  * modification time: a later import with another size or time replaces it */
 static int copy_file(const char *src, const char *dst, const struct stat *st) {

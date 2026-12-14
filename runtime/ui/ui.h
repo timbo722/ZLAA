@@ -52,6 +52,7 @@ void host_export_saves(const char *dir);  /* Android: the save dialog, then dir'
 void host_import_saves(const char *dir);  /* Android: the file picker; the chosen .zip / save files into dir */
 int host_saves_result(char *out, size_t size);   /* 0 = no answer yet; "" cancelled, "ok\t<name>", "error\t<why>" */
 void host_add_mod(const char *dir);       /* Android: the file picker; the chosen .zip unpacked into dir */
+void host_add_cheats(const char *dir);    /* as host_add_mod, a .txt cheat file too (its answer: host_mod_result) */
 int host_mod_result(char *out, size_t size);     /* as host_saves_result ("fd\t<open file>\t<its name>") */
 int host_unpack_mod(int fd, const char *dir, char *err, size_t size);   /* that file unpacked into dir: files, or -1 */
 

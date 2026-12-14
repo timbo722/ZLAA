@@ -9,6 +9,8 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE                  /* sched_setaffinity */
 #endif
+#include "../cheats.h"
+#include "../input.h"
 #include "nvn.h"
 #include "kernel.h"
 #include "guest_memory.h"
@@ -616,8 +618,31 @@ static void poke_words(void) {
     }
 }
 
+/* Cheats (cheats.h) that are on: once a frame, with the buttons held as the game reads them */
+static void run_cheats(void) {
+    static uint64_t main_base = 1;
+    if (main_base == 1) {
+        main_base = 0;
+        for (uint64_t k = 0; k < game_module_count; k++)
+            if (strcmp(game_modules[k].name, "main") == 0) main_base = game_modules[k].base;
+    }
+    if (!main_base) return;
+    InputState in = input_get();
+    uint64_t b = in.buttons;                         /* (the sticks' directions as buttons, as hid.c shows them) */
+    if (in.lx < -16384) b |= 1 << 16;
+    if (in.ly > 16384) b |= 1 << 17;
+    if (in.lx > 16384) b |= 1 << 18;
+    if (in.ly < -16384) b |= 1 << 19;
+    if (in.rx < -16384) b |= 1 << 20;
+    if (in.ry > 16384) b |= 1 << 21;
+    if (in.rx > 16384) b |= 1 << 22;
+    if (in.ry < -16384) b |= 1 << 23;
+    cheats_run(main_base, b);
+}
+
 void nvn_present(const Window *w, uint64_t texture) {
     poke_words();
+    run_cheats();
     static double slow_ms = -1;                      /* LAA_SLOW_MS=ms (+ LAA_SLOW_FROM=frame): each frame that much longer */
     static uint64_t slow_from;                       /* (debugging: missed vsyncs on purpose, the game's catch-up) */
     if (slow_ms < 0) {

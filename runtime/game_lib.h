@@ -21,6 +21,9 @@ int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import
  * again), 3 = only without the code mods that are on (it runs without them), -1 = no main in exefs_dir. */
 int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]);
 
+/* <exefs_dir>/main's build id (16 hex digits): 0, or -1 if there is no main */
+int game_lib_build_id(const char *exefs_dir, char id[17]);
+
 /* Fill Screen: whether the game library has the sites that read the screen's aspect (recomp.py WIDE_SITES): the one
  * game_lib_find found last, the one loaded. Libraries made before Fill Screen haven't (Build Game again). */
 int game_lib_found_wide(void);

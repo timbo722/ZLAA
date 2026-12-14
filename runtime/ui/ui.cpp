@@ -17,6 +17,7 @@
 extern "C" {
 #include "game_lib.h"
 #include "mods.h"
+#include "cheats.h"
 }
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -60,7 +61,7 @@ struct Setting {
     bool slider = false;                                /* shown as a bar (steps of one scale), not just the label */
 };
 
-const char *const kTabs[] = { "Video", "Input", "Audio", "Interface", "Mods", "About" };
+const char *const kTabs[] = { "Video", "Input", "Audio", "Interface", "Mods", "Cheats", "About" };
 
 #define NEXT_START " Applies the next time the game starts."
 
@@ -458,6 +459,15 @@ void show_mod_help(int i);
 void show_mods_help(const std::string &id);
 void start_add_mod();
 void poll_mods();
+int cheat_page = -1;                                     /* Cheats: the imported cheat whose page is open, or -1 */
+std::string cheats_rows();
+void cheats_sync();
+int cheat_row_of(Rml::Element *e);
+void toggle_cheat(int i);
+void show_cheat_help(int i);
+void show_cheats_help(const std::string &id);
+void start_add_cheats();
+void poll_cheats();
 
 /* ---- Game Files: the player picks the folder holding their dump (exefs/ and romfs/, or the exefs folder itself
  * with romfs/ beside it). Android asks for "All files access" first, so the files are read where they are ---- */
@@ -735,6 +745,7 @@ void build_settings() {
         rows += "<row id=\"space-row\"><key>Free Up Space</key><value><span>" + esc(space_label()) + "</span></value></row>";
 #endif
     if (tab == "Mods") rows = mods_rows();
+    if (tab == "Cheats") rows = cheats_rows();
     if (tab == "About")
         rows = "<about>"
                "<about-head><about-title>ZLAA</about-title><about-version>Version " LAA_VERSION
@@ -755,6 +766,7 @@ void build_settings() {
     settings_doc->GetElementById("rows")->SetInnerRML(rows);
     settings_doc->GetElementById("help")->SetInnerRML(tab == "About" ? ""
         : tab == "Mods" && !mods_count() ? "<p>No mods yet</p>"
+        : tab == "Cheats" && !*cheats_build_id() ? "<p>Choose your game files first.</p>"
         : "<p class=\"hint\">Choose a setting to see what it does.</p>");
     settings_doc->GetElementById("window")->SetClass("about", tab == "About");   /* (the About page has no help pane) */
     settings_doc->GetElementById("hint-a")->SetInnerRML(tab == "About" ? "Open" : "Change");
@@ -762,7 +774,9 @@ void build_settings() {
 
 void open_settings() {
     mod_page = -1;
+    cheat_page = -1;
     if (tab == "Mods") mods_sync();
+    if (tab == "Cheats") cheats_sync();
     build_settings();
     settings_doc->SetClass("over-game", showing == 2);   /* (the paused game is dimmed already) */
     settings_doc->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::None);
@@ -797,11 +811,13 @@ void focus_id(const std::string &id) { remap_focus(id); }
 void switch_tab(int step) {
     remap_page = false;
     mod_page = -1;
+    cheat_page = -1;
     remap_waiting = -1;
     size_t n = sizeof kTabs / sizeof *kTabs, k = 0;
     while (k < n && tab != kTabs[k]) k++;
     tab = kTabs[(k + n + (size_t)step) % n];
     if (tab == "Mods") mods_sync();
+    if (tab == "Cheats") cheats_sync();
     build_settings();
     if (Rml::Element *e = settings_doc->QuerySelector("row")) e->Focus(true);
 }
@@ -1133,8 +1149,9 @@ void mods_said(const std::string &text, bool bad) {
 
 std::string mods_work_folder() { return std::string(mods_folder()) + "/.adding"; }
 
+extern int cheats_waiting;
 void start_add_mod() {
-    if (mods_waiting) return;                            /* (one at a time: a second start would empty the folder the
+    if (mods_waiting || cheats_waiting) return;                            /* (one at a time: a second start would empty the folder the
                                                             first is unpacking into) */
     make_dirs(mods_folder());
     remove_tree(mods_work_folder());
@@ -1277,6 +1294,263 @@ void toggle_mod(int i) {
     if (!m || fixed["LAA_MODS"]) return;
     mods_set_on(i, !m->on);
     mods_save();
+}
+
+/* ---- Cheats (runtime/cheats.h): one row per cheat for this game version, On/Off with left/right. ZLAA's own come
+ * first; A on an imported one opens its page (on/off, remove its file). They can be switched during play too (they
+ * run at each frame). The switches are LAA_CHEATS in the config. Add Cheats (Android, start screen): a cheat file
+ * (.txt) or an archive holding one, copied into <cheats folder>/<build id>/. ---- */
+std::string cheats_note;                                 /* what the last Add Cheats did (the help pane) */
+bool cheats_bad;
+int cheats_waiting;                                      /* waiting for the picker / the unpacking */
+
+void cheats_sync() {
+    if (!fixed["LAA_CHEATS"]) {
+        std::string v = config.count("LAA_CHEATS") ? config["LAA_CHEATS"] : "";
+        if (v.empty()) unsetenv("LAA_CHEATS"); else setenv("LAA_CHEATS", v.c_str(), 1);
+    }
+    if (showing == 1) cheats_reload(ui_game_exefs());   /* (during play: the list the game runs, as it is) */
+}
+
+void cheats_save() {
+    if (fixed["LAA_CHEATS"]) return;
+    config["LAA_CHEATS"] = cheats_on_list();
+    save_config();
+    setenv("LAA_CHEATS", config["LAA_CHEATS"].c_str(), 1);
+    printf("menu: LAA_CHEATS=%s\n", config["LAA_CHEATS"].c_str());
+}
+
+std::string cheat_file_name(const Cheat *c) {            /* "Infinite Items.txt" -> "Infinite Items" */
+    std::string f = c->source;
+    if (f.size() > 4 && strcasecmp(f.c_str() + f.size() - 4, ".txt") == 0) f.resize(f.size() - 4);
+    return f;
+}
+
+std::string cheats_rows() {
+    std::string rows;
+    const char *lock = fixed["LAA_CHEATS"] ? " class=\"fixed\"" : "";
+    if (cheat_page >= 0 && cheats_get(cheat_page)) {
+        Cheat *c = cheats_get(cheat_page);
+        rows += std::string("<row id=\"cheat-on\"") + lock + "><key>" + esc(c->name) + "</key><value><icon class=\"left\"/><span>" +
+                (c->on ? "On" : "Off") + "</span><icon class=\"right\"/></value></row>";
+        if (showing == 1) rows += "<row id=\"cheat-remove\"><key>Remove " + esc(cheat_file_name(c)) + "</key><value></value></row>";
+        return rows;
+    }
+    for (int i = 0; i < cheats_count(); i++) {
+        Cheat *c = cheats_get(i);
+        if (c->master) continue;                         /* (run for the others, not chosen) */
+        bool warn = c->bad || c->writes_code;
+        rows += "<row id=\"cheat-" + std::to_string(i) + "\"" + lock + "><key>" + esc(c->name) + (warn ? " <icon class=\"warn\"/>" : "") +
+                "</key><value><icon class=\"left\"/><span>" + (c->on ? "On" : "Off") + "</span><icon class=\"right\"/></value></row>";
+    }
+    if (!*cheats_build_id()) return rows;
+#ifdef __ANDROID__
+    if (showing == 1)
+        rows += std::string("<row id=\"cheat-add\"><key>Add Cheats</key><value>") +
+                (cheats_waiting ? "<span>Adding...</span>" : "<icon class=\"folder\"/>") + "</value></row>";
+#else
+    rows += "<row id=\"cheat-folder\"><key>Open Cheats Folder</key><value><icon class=\"folder\"/></value></row>";
+#endif
+    return rows;
+}
+
+int cheat_row_of(Rml::Element *e) {
+    for (; e; e = e->GetParentNode()) {
+        const std::string &id = e->GetId();
+        if (id.rfind("cheat-", 0) == 0 && isdigit((unsigned char)id[6])) return atoi(id.c_str() + 6);
+    }
+    return -1;
+}
+
+void toggle_cheat(int i) {
+    Cheat *c = cheats_get(i);
+    if (!c || c->bad || fixed["LAA_CHEATS"]) return;
+    cheats_set_on(i, !c->on);
+    cheats_save();
+}
+
+void show_cheat_help(int i) {
+    Cheat *c = cheats_get(i);
+    if (!c) return;
+    std::string h = "<heading>" + esc(c->name) + "</heading>";
+    if (*c->desc) h += "<p>" + esc(c->desc) + "</p>";
+    if (!c->builtin) h += "<p class=\"hint\">From " + esc(c->source) + ".</p>";
+    if (c->bad) h += "<p class=\"bad\">This cheat has invalid codes.</p>";
+    else if (c->writes_code) h += "<p class=\"bad\">This cheat changes the game's code, which has not been implemented yet.</p>";
+    if (fixed["LAA_CHEATS"]) h += "<p class=\"hint\">Set in env.txt (LAA_CHEATS): remove the line there to choose here.</p>";
+    settings_doc->GetElementById("help")->SetInnerRML(h);
+}
+
+void show_cheats_help(const std::string &id) {
+    std::string h;
+    if (id == "cheat-add")
+        h = "<heading>Add Cheats</heading><p>Choose a cheat file (.txt) for Link's Awakening on Switch, or a .zip, .rar "
+            "or .7z holding one.</p>";
+    else if (id == "cheat-folder")
+        h = "<heading>Open Cheats Folder</heading><p>Cheat files (.txt) for this game version go here.</p>";
+    else if (id == "cheat-remove")
+        h = "<heading>Remove</heading><p>Deletes this cheat file.</p>";
+    else if (id == "cheat-on" && cheat_page >= 0) { show_cheat_help(cheat_page); return; }
+    if (id == "cheat-add" && !cheats_note.empty()) h += std::string("<p") + (cheats_bad ? " class=\"bad\"" : "") + ">" + esc(cheats_note) + "</p>";
+    settings_doc->GetElementById("help")->SetInnerRML(h);
+}
+
+void cheats_said(const std::string &text, bool bad) {
+    cheats_note = text;
+    cheats_bad = bad;
+    printf("menu: %s\n", text.c_str());
+    if (settings_doc && settings_doc->IsVisible() && tab == "Cheats") { build_settings(); focus_id("cheat-add"); }
+    show_cheats_help("cheat-add");
+}
+
+std::string cheats_work_folder() { return std::string(cheats_folder()) + "/.adding"; }
+
+void start_add_cheats() {
+    if (cheats_waiting || mods_waiting) return;          /* (one picker at a time: they share its answer) */
+    make_dirs(cheats_folder());
+    remove_tree(cheats_work_folder());
+    cheats_waiting = 1;
+    cheats_said("", false);
+    host_add_cheats(cheats_work_folder().c_str());
+}
+
+bool is_build_id(const std::string &base) {               /* "AE16F71E002AF8CB" (Atmosphère's cheat file names) */
+    if (base.size() != 16) return false;
+    for (char ch : base) if (!isxdigit((unsigned char)ch)) return false;
+    return true;
+}
+
+std::string read_whole(const std::string &path) {
+    std::string out;
+    if (FILE *f = fopen(path.c_str(), "rb")) {
+        char b[65536];
+        size_t n;
+        while ((n = fread(b, 1, sizeof b, f)) > 0 && out.size() < (8u << 20)) out.append(b, n);
+        fclose(f);
+    }
+    return out;
+}
+
+void find_txt(const std::string &dir, std::vector<std::string> &out) {
+    if (DIR *d = opendir(dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            if (e->d_name[0] == '.' || strcmp(e->d_name, "__MACOSX") == 0) continue;
+            std::string p = dir + "/" + e->d_name;
+            size_t l = strlen(e->d_name);
+            if (is_dir(p)) find_txt(p, out);
+            else if (l > 4 && strcasecmp(e->d_name + l - 4, ".txt") == 0) out.push_back(p);
+        }
+        closedir(d);
+    }
+}
+
+int count_cheats(const std::string &text) {              /* ("[name]" / "{name}" followed by codes) */
+    int n = 0;
+    bool in_name = false, codes = false;
+    for (char ch : text) {
+        if (ch == '[' || ch == '{') { if (codes) n++; in_name = true; codes = false; }
+        else if (ch == ']' || ch == '}') in_name = false;
+        else if (!in_name && isxdigit((unsigned char)ch)) codes = true;
+    }
+    return n + (codes ? 1 : 0);
+}
+
+/* The picked file's cheats (texts: the .txt files found; name: the file or archive picked) into the cheats folder */
+void finish_add_cheats(const std::vector<std::string> &files, std::string name) {
+    std::string id = cheats_build_id(), dir = std::string(cheats_folder()) + "/" + id;
+    for (const char *ext : { ".txt", ".zip", ".rar", ".7z" })
+        if (name.size() > strlen(ext) && strcasecmp(name.c_str() + name.size() - strlen(ext), ext) == 0) name.resize(name.size() - strlen(ext));
+    if (name.empty() || is_build_id(name) || name.find('/') != std::string::npos) name = "Cheats";
+    std::vector<std::string> mine, other;                 /* (files named after a version: this one's only) */
+    for (const std::string &f : files) {
+        std::string base = f.substr(f.find_last_of('/') + 1);
+        base.resize(base.size() - 4);
+        if (is_build_id(base)) (strcasecmp(base.c_str(), id.c_str()) == 0 ? mine : other).push_back(f);
+    }
+    if (mine.empty() && other.empty()) mine = files;
+    std::vector<std::string> texts;
+    for (const std::string &f : mine) {
+        std::string t = read_whole(f);
+        if (count_cheats(t) > 0) texts.push_back(t);
+    }
+    remove_tree(cheats_work_folder());
+    if (texts.empty()) {
+        cheats_said(!other.empty() ? "These cheats are for another version of the game." : "No cheats found.", true);
+        return;
+    }
+    make_dirs(dir);
+    int added = 0, same = 0;
+    for (const std::string &t : texts) {
+        bool known = false;                               /* (the same file added before) */
+        if (DIR *d = opendir(dir.c_str())) {
+            while (struct dirent *e = readdir(d)) if (e->d_name[0] != '.' && read_whole(dir + "/" + e->d_name) == t) known = true;
+            closedir(d);
+        }
+        if (known) { same++; continue; }
+        std::string to = dir + "/" + name + ".txt";
+        for (int k = 2; is_file(to); k++) to = dir + "/" + name + " " + std::to_string(k) + ".txt";
+        if (FILE *f = fopen(to.c_str(), "wb")) {
+            fwrite(t.data(), 1, t.size(), f);
+            fclose(f);
+            added += count_cheats(t);
+        }
+    }
+    cheats_sync();
+    if (!added) { cheats_said(same ? "These cheats are already added." : "Couldn't add them to the cheats folder.", true); return; }
+    cheats_said("Added " + std::to_string(added) + (added == 1 ? " cheat." : " cheats."), false);
+}
+
+std::atomic<int> cheats_unpacking{0};                    /* (as mods_unpacking) */
+std::string cheats_unpack_name, cheats_unpack_error;
+int cheats_unpack_files;
+
+void poll_cheats() {
+    if (cheats_unpacking == 2) {
+        cheats_unpacking = 0;
+        cheats_waiting = 0;
+        if (cheats_unpack_files > 0) {
+            std::vector<std::string> files;
+            find_txt(cheats_work_folder(), files);
+            finish_add_cheats(files, cheats_unpack_name);
+            return;
+        }
+        remove_tree(cheats_work_folder());
+        cheats_said(cheats_unpack_files == 0 ? "The archive is empty." : "Couldn't unpack it: " + cheats_unpack_error, true);
+        return;
+    }
+    char r[600];
+    if (!cheats_waiting || cheats_unpacking || !host_mod_result(r, sizeof r)) return;
+    std::string a = r, what = a.substr(0, a.find('\t')), rest = a.find('\t') == std::string::npos ? "" : a.substr(a.find('\t') + 1);
+    if (what == "fd") {                                  /* ("fd\t<open file>\t<its name>") */
+        int fd = atoi(rest.c_str());
+        std::string name = rest.find('\t') == std::string::npos ? "" : rest.substr(rest.find('\t') + 1);
+        if (name.size() > 4 && strcasecmp(name.c_str() + name.size() - 4, ".txt") == 0) {   /* (a cheat file itself) */
+            cheats_waiting = 0;
+            make_dirs(cheats_work_folder());
+            std::string tmp = cheats_work_folder() + "/" + name, text;
+            char b[65536];
+            ssize_t n;
+            while ((n = read(fd, b, sizeof b)) > 0 && text.size() < (8u << 20)) text.append(b, (size_t)n);
+            close(fd);
+            if (FILE *f = fopen(tmp.c_str(), "wb")) { fwrite(text.data(), 1, text.size(), f); fclose(f); }
+            finish_add_cheats({ tmp }, name);
+            return;
+        }
+        cheats_unpack_name = name;
+        cheats_unpacking = 1;
+        std::string dir = cheats_work_folder();
+        std::thread([fd, dir] {
+            char err[512] = "";
+            int k = host_unpack_mod(fd, dir.c_str(), err, sizeof err);
+            cheats_unpack_error = err;
+            cheats_unpack_files = k;
+            cheats_unpacking = 2;
+        }).detach();
+        return;
+    }
+    cheats_waiting = 0;
+    remove_tree(cheats_work_folder());
+    cheats_said(a.empty() ? "" : rest, !a.empty());     /* (empty: cancelled) */
 }
 
 std::vector<std::string> unneeded_files() {
@@ -1425,6 +1699,8 @@ public:
             if (e && e->GetId().rfind("remap-", 0) == 0) { show_remap_help(); return; }
             if (e && mod_row_of(e) >= 0) { show_mod_help(mod_row_of(e)); return; }
             if (e && e->GetId().rfind("mod-", 0) == 0) { show_mods_help(e->GetId()); return; }
+            if (e && cheat_row_of(e) >= 0) { show_cheat_help(cheat_row_of(e)); return; }
+            if (e && e->GetId().rfind("cheat-", 0) == 0) { show_cheats_help(e->GetId()); return; }
             if (e && e->GetId() == "fill-build-row") {  /* (Fill Screen's help, which says why) */
                 for (size_t i = 0; i < kSettings.size(); i++)
                     if (strcmp(kSettings[i].var, "LAA_FILL_SCREEN") == 0) show_help((int)i);
@@ -1481,6 +1757,33 @@ public:
                 return;
             }
             if (id == "mod-add") { start_add_mod(); return; }
+            if (cheat_row_of(e) >= 0 && cheat_page < 0) {  /* (an imported cheat: its page; ZLAA's: on/off) */
+                int i = cheat_row_of(e);
+                Cheat *c = cheats_get(i);
+                if (c && !c->builtin) { cheat_page = i; build_settings(); focus_id("cheat-on"); }
+                else { toggle_cheat(i); build_settings(); focus_id(id); }
+                return;
+            }
+            if (id == "cheat-on") { toggle_cheat(cheat_page); build_settings(); focus_id("cheat-on"); return; }
+            if (id == "cheat-remove") {
+                Cheat *c = cheats_get(cheat_page);
+                std::string file = c ? c->source : "";
+                if (c) unlink((std::string(cheats_folder()) + "/" + cheats_build_id() + "/" + file).c_str());
+                cheat_page = -1;
+                cheats_sync();
+                cheats_save();
+                build_settings();
+                if (Rml::Element *r = settings_doc->QuerySelector("row")) r->Focus(true);
+                printf("menu: removed cheats %s\n", file.c_str());
+                return;
+            }
+            if (id == "cheat-add") { start_add_cheats(); return; }
+            if (id == "cheat-folder") {
+                std::string d = std::string(cheats_folder()) + "/" + cheats_build_id();
+                make_dirs(d);
+                SDL_OpenURL(("file://" + d).c_str());
+                return;
+            }
             if (id == "mod-folder") {
                 make_dirs(mods_folder());
                 SDL_OpenURL((std::string("file://") + mods_folder()).c_str());
@@ -1517,7 +1820,9 @@ public:
                 remap_page = false;                    /* (as switch_tab) */
                 remap_waiting = -1;
                 mod_page = -1;
+                cheat_page = -1;
                 if (tab == "Mods") mods_sync();
+                if (tab == "Cheats") cheats_sync();
                 build_settings();
                 return;
             }
@@ -1558,6 +1863,15 @@ void act(int action) {
             toggle_mod(mod_page);
             build_settings();
             focus_id("mod-on");
+        } else if (in_settings && cheat_row_of(context->GetFocusElement()) >= 0) {
+            int i = cheat_row_of(context->GetFocusElement());
+            toggle_cheat(i);
+            build_settings();
+            focus_id("cheat-" + std::to_string(i));
+        } else if (in_settings && context->GetFocusElement() && context->GetFocusElement()->GetId() == "cheat-on") {
+            toggle_cheat(cheat_page);
+            build_settings();
+            focus_id("cheat-on");
         }
         else key(action == UI_LEFT ? Rml::Input::KI_LEFT : Rml::Input::KI_RIGHT);
         break;
@@ -1572,6 +1886,12 @@ void act(int action) {
             mod_page = -1;
             build_settings();
             focus_id("mod-" + std::to_string(i));
+        }
+        else if (in_settings && cheat_page >= 0) {
+            int i = cheat_page;
+            cheat_page = -1;
+            build_settings();
+            focus_id("cheat-" + std::to_string(i));
         }
         else if (in_settings) close_settings();
         else if (showing == 2) result = UI_RESUME;
@@ -1594,6 +1914,7 @@ extern "C" int ui_init(void *sdl_window, const UiPaths *p) {
     for (const Setting &s : kSettings) fixed[s.var] = getenv(s.var) != NULL;
     fixed["LAA_REMAP"] = getenv("LAA_REMAP") != NULL;
     fixed["LAA_MODS"] = getenv("LAA_MODS") != NULL;
+    fixed["LAA_CHEATS"] = getenv("LAA_CHEATS") != NULL;
     load_config();
     for (int k = 0; k < 2; k++) {                        /* the game files the player chose (env.txt lines win) */
         const char *var = k ? "LAA_ROMFS" : "LAA_EXEFS";
@@ -1731,7 +2052,7 @@ extern "C" int ui_frame(void) {
         remap_focus("remap-" + std::to_string(t));
     }
     const char *shot = run_script();
-    if (showing == 1) { poll_picking(); poll_saves(); poll_mods(); update_build(); poll_update_check(); }
+    if (showing == 1) { poll_picking(); poll_saves(); poll_mods(); poll_cheats(); update_build(); poll_update_check(); }
     if (update_doc->IsVisible()) refresh_update();
     for (int a = UI_UP; a <= UI_RIGHT; a++)              /* held directions repeat */
         if (held_since[a] && now >= repeat_at[a]) { repeat_at[a] = now + 90000000ull; act(a); }
@@ -1798,6 +2119,11 @@ extern "C" void ui_apply_settings(void) {
         std::string m = config.count("LAA_MODS") ? config["LAA_MODS"] : "";
         if (!m.empty()) setenv("LAA_MODS", m.c_str(), 1);
         else unsetenv("LAA_MODS");
+    }
+    if (!fixed["LAA_CHEATS"]) {                       /* (Cheats: the ones that are on) */
+        std::string c = config.count("LAA_CHEATS") ? config["LAA_CHEATS"] : "";
+        if (!c.empty()) setenv("LAA_CHEATS", c.c_str(), 1);
+        else unsetenv("LAA_CHEATS");
     }
     if (!fixed["LAA_REMAP"]) {                        /* (Button Remapping: kept in the config like the settings) */
         std::string r = config.count("LAA_REMAP") ? config["LAA_REMAP"] : "";

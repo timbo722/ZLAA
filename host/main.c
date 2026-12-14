@@ -23,6 +23,7 @@
 #include "guest_memory.h"
 #include "nso_loader.h"
 #include "mods.h"
+#include "cheats.h"
 #ifdef LAA_HAVE_ARCHIVE
 #include "mod_archive.h"
 #endif
@@ -56,6 +57,16 @@
 #ifdef LAA_HAVE_UI
 #include "ui/ui.h"
 #endif
+
+/* A resource file (cheats.h: ZLAA's cheats), from the APK's assets too: a malloc'd, 0-terminated copy */
+char *read_res_file(const char *path) {
+    size_t n;
+    void *data = SDL_LoadFile(path, &n);
+    char *out = data ? malloc(n + 1) : NULL;
+    if (out) { memcpy(out, data, n); out[n] = 0; }
+    SDL_free(data);
+    return out;
+}
 
 /* Keyboard: arrows = left stick, I/J/K/L = right stick, X = A, Z = B, S = X, A = Y, Q = L, W = R,
  * 1 = ZL, 2 = ZR, Enter = +, Backspace = -, T/F/G/H = d-pad. Gamepads map one to one. */
@@ -536,6 +547,8 @@ static void android_setup(const char **exefs, const char **romfs) {
     setenv("LAA_FONT_DIR", path, 0);
     snprintf(path, sizeof path, "%s/mods", base);
     setenv("LAA_MODS_DIR", path, 0);
+    snprintf(path, sizeof path, "%s/cheats", base);
+    setenv("LAA_CHEATS_DIR", path, 0);
     /* the pipeline cache: in internal storage (a real file system: the shared folder above is
      * FUSE, slow for megabyte writes) */
     const char *internal = SDL_GetAndroidInternalStoragePath();
@@ -612,6 +625,7 @@ static void call_activity_str(const char *name, const char *arg) {
 void host_export_saves(const char *dir) { call_activity_str("exportSaves", dir); }
 void host_import_saves(const char *dir) { call_activity_str("importSaves", dir); }
 void host_add_mod(const char *dir) { call_activity_str("addMod", dir); }
+void host_add_cheats(const char *dir) { call_activity_str("addCheats", dir); }
 
 /* the game code, built on the device (builder.c) */
 _Static_assert(BUILD_FAILED == UI_BUILD_FAILED && BUILD_COMPILING == UI_BUILD_COMPILING, "builder.h and ui.h agree");
@@ -705,6 +719,7 @@ void host_export_saves(const char *dir) { (void)dir; }   /* (the desktop: the ro
 void host_import_saves(const char *dir) { (void)dir; }
 int host_saves_result(char *out, size_t size) { (void)out; (void)size; return 0; }
 void host_add_mod(const char *dir) { (void)dir; }
+void host_add_cheats(const char *dir) { (void)dir; }
 int host_mod_result(char *out, size_t size) { (void)out; (void)size; return 0; }
 int host_unpack_mod(int fd, const char *dir, char *err, size_t size) { (void)fd; (void)dir; snprintf(err, size, "-"); return -1; }
 void host_request_files_access(void) {}
@@ -979,6 +994,7 @@ int main(int argc, char **argv) {
 #ifndef __ANDROID__
         dialog_window = window;
 #endif
+        cheats_set_reader(read_res_file);           /* (the Cheats tab reads ZLAA's cheats from the APK too) */
         menu = ui_init(window, &p) == 0;
         if (!menu) fprintf(stderr, "menu: couldn't start; starting the game\n");
     }
@@ -1007,6 +1023,11 @@ int main(int argc, char **argv) {
 #endif
 
     mods_scan();                                     /* (the code mods that are on pick the game library) */
+#ifdef LAA_HAVE_SDL
+    cheats_load(exefs, read_res_file, 0);            /* (cheats.h: run at each present) */
+#else
+    cheats_load(exefs, NULL, 0);
+#endif
     if (game_lib_load(exefs, game_dir, getenv("LAA_GAME_IMPORT")) != 0) return 1;
 
     GameImage img;

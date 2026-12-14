@@ -251,7 +251,15 @@ public class ZLAAActivity extends SDLActivity {
      * takeModResult() as takeSavesResult(). ---- */
     private static final AtomicReference<String> modResult = new AtomicReference<>();
 
+    private static volatile boolean pickingCheats;   /* (Add Cheats: a cheat file's .txt too) */
+
+    public static void addCheats(String dir) {
+        addMod(dir);
+        pickingCheats = true;
+    }
+
     public static void addMod(String dir) {
+        pickingCheats = false;
         modResult.set(null);
         mSingleton.runOnUiThread(() -> {
             try {
@@ -274,8 +282,10 @@ public class ZLAAActivity extends SDLActivity {
     /** The picked archive, checked by its name and opened for the native side */
     private static void readMod(Uri uri) {
         String name = displayName(uri), low = name.toLowerCase(Locale.US);
-        if (!low.endsWith(".zip") && !low.endsWith(".rar") && !low.endsWith(".7z")) {
-            modResult.set("error\tThat isn't a .zip, .rar or .7z file.");
+        boolean txt = pickingCheats && low.endsWith(".txt");
+        if (!txt && !low.endsWith(".zip") && !low.endsWith(".rar") && !low.endsWith(".7z")) {
+            modResult.set(pickingCheats ? "error\tNot a .txt, .zip, .rar or .7z file."
+                                        : "error\tThat isn't a .zip, .rar or .7z file.");
             return;
         }
         try {                                        /* (the file itself, open: ZLAA unpacks it, mod_archive.c) */
