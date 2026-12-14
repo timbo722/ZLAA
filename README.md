@@ -69,7 +69,7 @@ ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Myster
 **Menus**
 
 - A start screen and a pause menu on the Home/Mode button or Android's Back button.
-- Settings for console mode, an FPS counter and its corner, Nintendo or Xbox button layout, button remapping, stick dead zone, volume, skipping the start screen, and mods.
+- Settings for console mode, an FPS counter and its corner, Nintendo or Xbox button layout, button remapping, stick dead zone, volume, skipping the start screen, mods and cheats.
 
 ![Settings: video, input, audio, interface](docs/settings.jpg)
 
@@ -80,11 +80,16 @@ ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Myster
 - Mods that change the game's code (ex: Ultrawide) work after Build Game. After that, turning them off or on is instant.
 - ZLAA Builder: put the mods in a `mods` folder inside your game folder, then build. Turn the same mods on in ZLAA.
 
+**Cheats**
+
+- 24 built-in cheats in Settings › Cheats. Turn them on or off at any time, even during play.
+- Add your own cheat files (`.txt`) with Add Cheats.
+
 **Game Files**
 
 - Any of the game's three releases: 1.0.0, 1.0.1 or 1.1.0.
 - The game is built on your device from your files, at the pace you pick (Cool, Balanced or Fast), and the build takes a break whenever the device warms up.
-- Or build it on a Windows or Linux PC with ZLAA Builder, in 10-30 minutes.
+- Or build it on a Windows or Linux PC with ZLAA Builder.
 - Your files are read where they are: nothing is copied, nothing is uploaded.
 
 # Getting started
@@ -106,7 +111,7 @@ In ZLAA, open **Settings → Interface → Game Files**. Android asks for **All 
 
 ### 4. Build the game
 
-Choose **Build Game**. ZLAA converts your copy's code and compiles it for your device. This happens once per game version and takes about 30 minutes on the AYN Thor at the default **Balanced** speed. **Cool** runs cooler and takes about twice as long; **Fast** runs warmer. At any speed it pauses when the device gets too warm. Leave ZLAA open, plugged in if you can. If it gets closed, the build picks up where it stopped. Afterwards, **Settings → Interface → Free Up Space** clears what the build left behind.
+Choose **Build Game**. ZLAA converts your copy's code and compiles it for your device. This happens once per game version and takes about 16 minutes on the AYN Thor at the default **Balanced** speed. **Cool** runs cooler and takes about twice as long; **Fast** runs warmer. At any speed it pauses when the device gets too warm. Leave ZLAA open, plugged in if you can. If it gets closed, the build picks up where it stopped. Afterwards, **Settings → Interface → Free Up Space** clears what the build left behind.
 
 What gets built stays on your device. It's made from your own files and never leaves it.
 

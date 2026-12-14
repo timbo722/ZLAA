@@ -1,7 +1,7 @@
 ZLAA Builder @VERSION@
 ==================
 
-Builds ZLAA's game code on your PC instead of on your phone: about 10-30 minutes depending on the PC, instead of about an hour of Build Game on the phone. It needs your own extracted dump of The Legend of Zelda: Link's Awakening (version 1.0.0, 1.0.1 or 1.1.0), with both the exefs and romfs folders.
+Builds ZLAA's game code on your PC instead of on your phone: about 5-20 minutes on PC, instead of about 16 minutes of Build Game on Android (on AYN Thor). It needs your own extracted dump of The Legend of Zelda: Link's Awakening (version 1.0.0, 1.0.1 or 1.1.0), with both the exefs and romfs folders.
 
 If you are getting the message "Game code is from an older version", make sure you are using the Builder of the same version as your ZLAA app (@VERSION@).
 

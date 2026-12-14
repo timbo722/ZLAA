@@ -10,9 +10,9 @@
         <heading class="window-title"><icon class="news" />What's New</heading>
         <p id="news-version" class="hint" />
         <news-list>
-            <news-item><dot />Mods that change the game's code (ex: Ultrawide) now work after Build Game.</news-item>
-            <news-item><dot />Fill Screen: on wide screens, see more of the world instead of black bars (Settings › Video).</news-item>
-            <news-item><dot />Build Game is much faster when you build again.</news-item>
+            <news-item><dot />Cheats: 24 built-in cheats, and you can add your own cheat files (Settings › Cheats).</news-item>
+            <news-item><dot />Build Game is about a third faster.</news-item>
+            <news-item><dot />The game runs a little faster after Build Game Again (Settings › Interface).</news-item>
             <news-item><dot />Bug fixes.</news-item>
         </news-list>
         <menu-list>

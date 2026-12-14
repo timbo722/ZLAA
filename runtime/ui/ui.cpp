@@ -534,8 +534,8 @@ int build_shown_step = -1;
 
 /* How warm the device may get while it builds (config LAA_BUILD_SPEED: 0 cool, 1 balanced, 2 fast) */
 const char *const kSpeedNames[] = { "Cool", "Balanced", "Fast" };
-const char *const kSpeedHelp[] = { "Stays barely warm; the slowest.", "Gets warm; about twice as fast as Cool.",
-                                   "Gets warm to the touch; the fastest." };
+const char *const kSpeedHelp[] = { "Stays barely warm, is the slowest.", "Gets warm, and is about twice as fast as Cool.",
+                                   "Gets warm, but the fastest." };
 
 int build_speed() {
     auto it = config.find("LAA_BUILD_SPEED");
@@ -738,6 +738,8 @@ void build_settings() {
         rows = "<row id=\"files-row\"><key>Game Files</key><value><span>" + esc(files_label()) +
                "</span><icon class=\"folder\"/></value></row>" + rows;
 #ifdef __ANDROID__
+    if (tab == "Interface" && showing == 1 && game_ready)   /* (the game code built before: build it again by choice) */
+        rows += "<row id=\"rebuild-row\"><key>Build Game Again</key><value><icon class=\"build\"/></value></row>";
     if (tab == "Interface" && showing == 1)
         rows += "<row id=\"export-row\"><key>Export Saves</key><value><icon class=\"right\"/></value></row>"
                 "<row id=\"import-row\"><key>Import Saves</key><value><icon class=\"folder\"/></value></row>";
@@ -1706,6 +1708,12 @@ public:
                     if (strcmp(kSettings[i].var, "LAA_FILL_SCREEN") == 0) show_help((int)i);
                 return;
             }
+            if (e && e->GetId() == "rebuild-row") {
+                settings_doc->GetElementById("help")->SetInnerRML(
+                    "<heading>Build Game Again</heading><p>Builds the game's code again from your game files, to get the "
+                    "speed and performance updates when a new patch is released. Your game keeps working as it is until the build is done.</p>");
+                return;
+            }
             if (e && e->GetId() == "files-row") show_files_help("", false);
             else if (e && e->GetId() == "space-row") show_space_help();
             else if (e && (e->GetId() == "export-row" || e->GetId() == "import-row")) show_saves_help(e->GetId() == "import-row");
@@ -1791,6 +1799,7 @@ public:
             }
             if (id == "files-row") { choose_game_files(); return; }
             if (id == "fill-build-row") { close_settings(); open_build(); return; }
+            if (id == "rebuild-row") { close_settings(); open_build(); return; }
             if (id == "space-row") { free_up_space(); return; }
             if (id == "export-row") { start_export(); return; }
             if (id == "import-row") { start_import(); return; }
