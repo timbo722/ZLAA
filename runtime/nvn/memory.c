@@ -9,43 +9,77 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static uint64_t next_debug_id = 1;
 
-/* Every live memory pool, so the renderer can find which pool a GPU address belongs to. */
-static struct { uint64_t storage, size; } *pools;
-static int npools, pools_cap;
+/* Every live memory pool, so the renderer can find which pool a GPU address belongs to: sorted by address, searched
+ * by halves without a lock (the renderer asks for every uniform buffer of every draw: the lock and a walk through
+ * ~110 pools were ~1.2% of the main thread). A pool made or finalized (rare) publishes a new copy of the list; old
+ * copies are freed RETIRED changes later, long after any search in them has ended. */
+typedef struct { int n; struct { uint64_t storage, size; } e[]; } PoolList;
+static PoolList *pool_list;                          /* (read with an acquire load; written under pools_lock) */
 static pthread_mutex_t pools_lock = PTHREAD_MUTEX_INITIALIZER;
+#define RETIRED 16
+static PoolList *retired[RETIRED];
+static unsigned nretired;
+
+static int pool_index(const PoolList *l, uint64_t storage) {   /* the first pool at or after storage */
+    int lo = 0, hi = l ? l->n : 0;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (l->e[mid].storage < storage) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+/* (pools_lock held) a copy of the list with `storage` added (add) or removed */
+static void pool_publish(uint64_t storage, uint64_t size, int add) {
+    PoolList *old = pool_list;
+    int n = old ? old->n : 0, i = pool_index(old, storage);
+    int had = i < n && old->e[i].storage == storage;
+    if (!add && !had) return;
+    PoolList *l = malloc(sizeof *l + (size_t)(n + 1) * sizeof l->e[0]);
+    if (!l) { fprintf(stderr, "nvn: out of memory\n"); abort(); }
+    if (i) memcpy(l->e, old->e, (size_t)i * sizeof l->e[0]);
+    int k = i;
+    if (add) { l->e[k].storage = storage; l->e[k].size = size; k++; }
+    int rest = n - i - (had ? 1 : 0);
+    if (rest > 0) memcpy(&l->e[k], &old->e[i + (had ? 1 : 0)], (size_t)rest * sizeof l->e[0]);
+    l->n = k + (rest > 0 ? rest : 0);
+    __atomic_store_n(&pool_list, l, __ATOMIC_RELEASE);
+    free(retired[nretired % RETIRED]);
+    retired[nretired++ % RETIRED] = old;
+}
 
 static void pool_register(uint64_t storage, uint64_t size) {
     pthread_mutex_lock(&pools_lock);
-    if (npools == pools_cap) {
-        pools_cap = pools_cap ? pools_cap * 2 : 64;
-        pools = realloc(pools, (size_t)pools_cap * sizeof *pools);
-    }
-    pools[npools].storage = storage;
-    pools[npools++].size = size;
+    pool_publish(storage, size, 1);
     pthread_mutex_unlock(&pools_lock);
 }
 
 static void pool_unregister(uint64_t storage) {
     pthread_mutex_lock(&pools_lock);
-    for (int i = 0; i < npools; i++)
-        if (pools[i].storage == storage) { pools[i] = pools[--npools]; break; }
+    pool_publish(storage, 0, 0);
     pthread_mutex_unlock(&pools_lock);
 }
 
 int nvn_pool_find(uint64_t address, uint64_t *storage, uint64_t *size) {
-    int found = 0;
-    pthread_mutex_lock(&pools_lock);
-    for (int i = 0; i < npools && !found; i++)
-        if (address - pools[i].storage < pools[i].size) {
-            *storage = pools[i].storage;
-            *size = pools[i].size;
-            found = 1;
+    const PoolList *l = __atomic_load_n(&pool_list, __ATOMIC_ACQUIRE);
+    if (!l) return 0;
+    int i = pool_index(l, address + 1) - 1;          /* (the last pool starting at or before address) */
+    if (i >= 0 && address - l->e[i].storage < l->e[i].size) {
+        *storage = l->e[i].storage;
+        *size = l->e[i].size;
+        return 1;
+    }
+    for (int k = 0; k < l->n; k++)                   /* (not there: overlapping pools, if a game makes them) */
+        if (address - l->e[k].storage < l->e[k].size) {
+            *storage = l->e[k].storage;
+            *size = l->e[k].size;
+            return 1;
         }
-    pthread_mutex_unlock(&pools_lock);
-    return found;
+    return 0;
 }
 
 /* ---- memory pool ---- */
