@@ -39,6 +39,9 @@ CFLAGS = ["-target", "aarch64-linux-musl", "-mcpu=generic+v8_2a", "-O2", "-g0", 
           "-ffp-contract=off", "-fno-math-errno", "-w", "-fvisibility=hidden", "-fno-vectorize", "-fno-slp-vectorize",
           "-mllvm", "-enable-misched=false", "-mllvm", "-enable-post-misched=false", "-fdata-sections",
           "-ffunction-sections", "-funwind-tables", "-mllvm", "-global-isel", "-mllvm", "-global-isel-abort=0"]
+# cold_*.c (recomp.py --hot: functions nobody's play has run): not optimized, ~2.5x faster to compile (zig's -O0
+# turns on UBSan: off)
+COLD_FLAGS = [("-O0" if f == "-O2" else f) for f in CFLAGS] + ["-fno-sanitize=all"]
 JOB_MEMORY = 0.75e9            # a compile needs up to ~0.5 GB (the biggest files): room for that and the rest
 
 
@@ -93,7 +96,10 @@ def tools_id():
         for f in sorted(os.listdir(SOURCES[d])):
             if f.endswith((".py", ".h", ".c")):
                 h.update(f.encode() + open(os.path.join(SOURCES[d], f), "rb").read())
-    h.update(" ".join(CFLAGS).encode())
+    hot = os.path.join(SOURCES["recompiler"], "hot")   # (the hot function lists)
+    for f in sorted(os.listdir(hot)) if os.path.isdir(hot) else []:
+        h.update(f.encode() + open(os.path.join(hot, f), "rb").read())
+    h.update(" ".join(CFLAGS + COLD_FLAGS).encode())
     return h.hexdigest()[:16]
 
 
@@ -215,7 +221,7 @@ def stop_all():
                 pass
 
 
-def translate(exefs, gen, stamp, logs, jobs, code_patches):
+def translate(exefs, gen, stamp, logs, jobs, code_patches, record=False):
     marker = os.path.join(gen, ".complete")
     if os.path.isfile(marker) and open(marker).read() == stamp:
         say("1/3 Translating: done before")
@@ -228,6 +234,8 @@ def translate(exefs, gen, stamp, logs, jobs, code_patches):
            "--progress", "--jobs", str(min(jobs, 8))]   # (worker processes, ~0.4 GB each; one on Windows: no fork)
     for p in code_patches:
         cmd += ["--patch", p]
+    if record:                                       # (all of it optimized: as the game runs normally)
+        cmd += ["--record", "--hot", "none"]
     with open(os.path.join(logs, "translate.log"), "w") as log:
         p = spawn(cmd, log, None, stdout=subprocess.PIPE, text=True)
         for text in p.stdout:
@@ -262,11 +270,14 @@ def compile_all(zig, gen, obj, stamp, jobs, env, logs):
     def out(f):
         return os.path.join(obj, f[:-2] + ".o")
 
+    def cost(f):                                     # (what the progress counts)
+        return os.path.getsize(paths[f]) / (2.5 if f.startswith("cold_") else 1)
+
     todo = [f for f in paths if not (os.path.isfile(out(f)) and os.path.getmtime(out(f)) >= os.path.getmtime(paths[f]))]
-    todo.sort(key=lambda f: -os.path.getsize(paths[f]))   # (the biggest first: none left alone at the end)
-    total = sum(os.path.getsize(paths[f]) for f in todo) or 1
+    todo.sort(key=lambda f: -cost(f))   # (the biggest first: none left alone at the end)
+    total = sum(cost(f) for f in todo) or 1
     done_bytes, t0, line = 0, time.time(), Line()
-    flags = CFLAGS + ['-DRECOMP_ABI="%s"' % abi_id(), "-I" + gen, "-I" + SOURCES["runtime"]]
+    extra = ['-DRECOMP_ABI="%s"' % abi_id(), "-I" + gen, "-I" + SOURCES["runtime"]]
     log_path = os.path.join(logs, "compile.log")
     say("2/3 Compiling %d files, %d at a time" % (len(todo), jobs) if todo else "2/3 Compiling: done before")
     active = []                                      # (process, file, its log)
@@ -276,7 +287,7 @@ def compile_all(zig, gen, obj, stamp, jobs, env, logs):
             while todo and len(active) < jobs:
                 f = todo.pop(0)
                 flog = open(os.path.join(logs, "cc-" + f + ".log"), "w+")
-                active.append((spawn(zig + ["cc"] + flags + ["-c", paths[f], "-o", out(f) + ".tmp"], flog, env), f, flog))
+                active.append((spawn(zig + ["cc"] + (COLD_FLAGS if f.startswith("cold_") else CFLAGS) + extra + ["-c", paths[f], "-o", out(f) + ".tmp"], flog, env), f, flog))
             time.sleep(0.2)
             for a in list(active):
                 p, f, flog = a
@@ -293,7 +304,7 @@ def compile_all(zig, gen, obj, stamp, jobs, env, logs):
                     failed = (f, text)
                     break
                 os.replace(out(f) + ".tmp", out(f))
-                done_bytes += os.path.getsize(paths[f])
+                done_bytes += cost(f)
             x, t = done_bytes / total, time.time() - t0
             left = " (about %s left)" % fmt_time(t * (1 - x) / x) if x > 0.05 and t > 20 else ""
             line.show("2/3 Compiling " + bar(x) + left)
@@ -377,6 +388,8 @@ def main():
     ap.add_argument("--jobs", "-j", type=int, help="compiles at a time (default: 3 of every 4 cores, as memory allows)")
     ap.add_argument("--keep", action="store_true", help="keep the work folder afterwards")
     ap.add_argument("--push", action="store_true", help="copy the result to the phone by adb")
+    ap.add_argument("--record", action="store_true", help="(for ZLAA's developers) a library that records which "
+                    "functions run, into the file $LAA_RECORD_FILE names: for recompiler/hot (tools/hot/make_hot.py)")
     args = ap.parse_args()
     if not SOURCES["recompiler"] or not SOURCES["runtime"]:
         fail("the recompiler or the runtime headers are missing beside this script: unpack the whole package")
@@ -402,7 +415,7 @@ def main():
     cpus = os.cpu_count() or 4
     # (by default three of every four cores, with 4 GB of memory left: the PC stays usable while it works)
     jobs = args.jobs or max(1, min(cpus * 3 // 4, int((memory_bytes() - 4e9) / JOB_MEMORY)))
-    stamp = "%s %s %s" % (game_id, tools_id(), key or "-")
+    stamp = "%s %s %s%s" % (game_id, tools_id(), key or "-", " record" if args.record else "")
     zig = zig_command()
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(work, "zigcache"),
                ZIG_LOCAL_CACHE_DIR=os.path.join(work, "zigcache"))
@@ -412,7 +425,7 @@ def main():
 
     t0 = time.time()
     try:
-        translate(exefs, gen, stamp, logs, jobs, code_patches)
+        translate(exefs, gen, stamp, logs, jobs, code_patches, args.record)
         objects = compile_all(zig, gen, obj, stamp, jobs, env, logs)
         lib = os.path.join(out, "libgame-%s%s.so" % (game_id, "-" + key if key else ""))
         link(zig, objects, work, lib, env, logs)

@@ -60,6 +60,9 @@ def own_files():
     for f in sorted(os.listdir(os.path.join(REPO, "recompiler"))):
         if f.endswith(".py"):
             files.append(("builder/recompiler/" + f, open(os.path.join(REPO, "recompiler", f), "rb").read(), False))
+    hot = os.path.join(REPO, "recompiler", "hot")    # (the functions that run in play, per game version)
+    for f in sorted(os.listdir(hot)) if os.path.isdir(hot) else []:
+        files.append(("builder/recompiler/hot/" + f, open(os.path.join(hot, f), "rb").read(), False))
     for f in ("recomp_runtime.h", "recomp_simd.h", "game_abi.c"):
         files.append(("builder/runtime/" + f, open(os.path.join(REPO, "runtime", f), "rb").read(), False))
     readme = open(os.path.join(REPO, "tools/pc/README.txt")).read().replace("@VERSION@", version())

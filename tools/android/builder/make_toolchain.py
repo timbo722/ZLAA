@@ -130,6 +130,9 @@ def main():
     for f in sorted(os.listdir(os.path.join(REPO, "recompiler"))):
         if f.endswith(".py"):
             add("recompiler/" + f, open(os.path.join(REPO, "recompiler", f), "rb").read())
+    hot = os.path.join(REPO, "recompiler", "hot")    # (the functions that run in play, per game version)
+    for f in sorted(os.listdir(hot)) if os.path.isdir(hot) else []:
+        add("recompiler/hot/" + f, open(os.path.join(hot, f), "rb").read())
     for f in ("recomp_runtime.h", "recomp_simd.h", "game_abi.c"):
         add("runtime/" + f, open(os.path.join(REPO, "runtime", f), "rb").read())
 

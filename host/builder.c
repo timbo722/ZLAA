@@ -468,6 +468,7 @@ static int compile_all(const char *gen, const char *obj) {
         struct stat st;
         snprintf(p, sizeof p, "%s/%s", gen, sources[i]);
         bytes[i] = stat(p, &st) == 0 ? (double)st.st_size : 1000;
+        if (strncmp(sources[i], "cold_", 5) == 0) bytes[i] /= 2.5;   /* (-O0: ~2.5x faster to compile) */
         total_bytes += bytes[i];
     }
     /* (objects from another toolchain, game or compiler options: none kept) */
@@ -478,9 +479,15 @@ static int compile_all(const char *gen, const char *obj) {
         "-mllvm", "-global-isel", "-mllvm", "-global-isel-abort=0",   /* (GlobalISel: -8%, as fast) */
         "-fdata-sections", "-ffunction-sections", "-funwind-tables" };
     enum { NFLAGS = sizeof flags / sizeof *flags };
+    /* cold_*.c: the functions nobody's play has run (recomp.py --hot): not optimized, ~2.5x faster to compile
+     * (zig's -O0 turns on UBSan: off) */
+    static const char cold_opt[] = "-O0", cold_extra[] = "-fno-sanitize=all";
     uint64_t fh = 0xcbf29ce484222325ull;
-    for (int k = 0; k < NFLAGS; k++)
-        for (const char *p = flags[k]; ; p++) { fh = (fh ^ (uint8_t)*p) * 0x100000001b3ull; if (!*p) break; }
+    for (int k = 0; k < NFLAGS + 2; k++)
+        for (const char *p = k < NFLAGS ? flags[k] : k == NFLAGS ? cold_opt : cold_extra; ; p++) {
+            fh = (fh ^ (uint8_t)*p) * 0x100000001b3ull;
+            if (!*p) break;
+        }
     char obj_stamp[4400], have[160], want[160];
     snprintf(obj_stamp, sizeof obj_stamp, "%s/.stamp", obj);
     snprintf(want, sizeof want, "%s %016llx", obj_for, (unsigned long long)fh);
@@ -562,7 +569,9 @@ static int compile_all(const char *gen, const char *obj) {
             int argc = 0;
             argv[argc++] = "zig";
             argv[argc++] = "cc";
-            for (int k = 0; k < NFLAGS; k++) argv[argc++] = (char *)flags[k];
+            int cold = strncmp(name, "cold_", 5) == 0;
+            for (int k = 0; k < NFLAGS; k++) argv[argc++] = (char *)(cold && strcmp(flags[k], "-O2") == 0 ? cold_opt : flags[k]);
+            if (cold) argv[argc++] = (char *)cold_extra;
             argv[argc++] = abi;
             argv[argc++] = inc_gen;
             argv[argc++] = inc_rt;
