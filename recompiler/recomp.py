@@ -37,6 +37,7 @@ except ImportError:
 
 STACK_SIZE = 1 << 20          # 1 MiB guest stack for tests
 CHUNK_INSNS = 30000           # instructions per chunk file (~1.8 MB of C, ~10 s to compile)
+COLD = set()                  # functions going to cold_*.c (--hot)
 HOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hot")
 CACHE_MAX_INSNS = 20000       # registers in locals only in functions up to this size (all of the game: the
                               # largest has 11430; uncached, a big one took clang minutes, see cache_registers)
@@ -437,7 +438,10 @@ def translate_function(img, funcs, start, name, size, stats, comments=True):
         body.append("    }")
     # (not in big functions where an indirect jump could land on any instruction, where every
     # instruction is an entry point and the C compiler spills the locals everywhere, nor in huge ones)
-    cache = not os.environ.get("RECOMP_NO_REGISTER_CACHE") and size // 4 <= CACHE_MAX_INSNS and not (len(br_cases) > 300)
+    # (nor in cold functions: compiled at -O0, where the locals are stack slots anyway: 20% smaller, 17% faster to
+    # compile)
+    cache = not os.environ.get("RECOMP_NO_REGISTER_CACHE") and size // 4 <= CACHE_MAX_INSNS and not (len(br_cases) > 300) \
+        and start not in COLD
     return name, start, has_br, cache, body
 
 
@@ -928,6 +932,7 @@ def main():
                 groups.append(cur)
             prefixes += [prefix] * (len(groups) - len(prefixes))
         if hot is not None:
+            COLD.update(a for a in funcs if a not in hot)
             print(f"  {sum(1 for a in funcs if a in hot)} of {len(funcs)} functions are hot, "
                   f"{prefixes.count('cold')} cold chunks", file=sys.stderr)
 
