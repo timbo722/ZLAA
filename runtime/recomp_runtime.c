@@ -50,24 +50,63 @@ static void dispatch_put(uint64_t addr, RecompFunc fn) {
 }
 
 static int dispatch_ready;
+#define FRONT_BITS 12                       /* (the cache in front of it, see recomp_call_addr) */
+static struct front { uint64_t addr, fn, check, pad; } __attribute__((aligned(32))) front[1u << FRONT_BITS];
+static int front_off;
 
 static void dispatch_build(void) {
+    front_off = getenv("LAA_NO_CALL_CACHE") != NULL;
     dispatch = calloc(1u << DISPATCH_BITS, sizeof *dispatch);
     if (!dispatch) { fprintf(stderr, "recomp: out of memory\n"); abort(); }
     for (uint64_t i = 0; i < game_func_count; i++) dispatch_put(game_funcs[i].addr, game_funcs[i].fn);
     __atomic_store_n(&dispatch_ready, 1, __ATOMIC_RELEASE);
 }
 
+/* A small cache in front of the table: the 8 MB table is spread out by its hash, so most lookups
+ * missed the CPU's caches (3/4 of recomp_call_addr's time was that one load, ~3% of the main
+ * thread). This one is 128 KB, of the targets called lately. Threads fill it at the same time:
+ * each entry holds a check word (front_check: addr mixed, ^ fn), so an entry read while another thread rewrites it
+ * (parts of two writes) fails the check and the table is asked; it never calls a wrong function.
+ * LAA_NO_CALL_CACHE=1: without it (for comparisons). */
+
+static inline uint64_t front_check(uint64_t addr, uint64_t fn) { return addr * 0xD6E8FEB86659FD93ull ^ fn; }
+
+static inline struct front *front_slot(uint64_t addr) {
+    return &front[(addr >> 2) * 0x9E3779B97F4A7C15ull >> (64 - FRONT_BITS)];
+}
+
+static void front_forget(uint64_t addr) {
+    struct front *e = front_slot(addr);
+    __atomic_store_n(&e->check, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&e->addr, 0, __ATOMIC_RELAXED);
+}
+
 void recomp_set_target(uint64_t addr, RecompFunc fn) {
     pthread_once(&dispatch_once, dispatch_build);
     dispatch_put(addr, fn);
+    front_forget(addr);
 }
 
 void recomp_call_addr(CPU *c, uint64_t addr) {
+    struct front *e = front_slot(addr);
+    if (__atomic_load_n(&e->addr, __ATOMIC_RELAXED) == addr) {
+        uint64_t fn = __atomic_load_n(&e->fn, __ATOMIC_RELAXED);
+        if (__atomic_load_n(&e->check, __ATOMIC_RELAXED) == front_check(addr, fn)) { ((RecompFunc)fn)(c); return; }
+    }
     /* (a flag once it is built: pthread_once on every call was ~1% of the main thread) */
     if (__builtin_expect(!__atomic_load_n(&dispatch_ready, __ATOMIC_ACQUIRE), 0)) pthread_once(&dispatch_once, dispatch_build);
     for (uint64_t k = dispatch_slot(addr); dispatch[k].addr; k = (k + 1) & ((1u << DISPATCH_BITS) - 1))
-        if (dispatch[k].addr == addr) { dispatch[k].fn(c); return; }
+        if (dispatch[k].addr == addr) {
+            RecompFunc fn = dispatch[k].fn;
+            if (!front_off) {
+                __atomic_store_n(&e->addr, 0, __ATOMIC_RELAXED);
+                __atomic_store_n(&e->fn, (uint64_t)fn, __ATOMIC_RELAXED);
+                __atomic_store_n(&e->check, front_check(addr, (uint64_t)fn), __ATOMIC_RELAXED);
+                __atomic_store_n(&e->addr, addr, __ATOMIC_RELAXED);
+            }
+            fn(c);
+            return;
+        }
     RecompFunc fn = recomp_override ? recomp_override(addr) : NULL;
     if (!fn) fn = recomp_lookup(addr);
     if (!fn) {
