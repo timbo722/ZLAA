@@ -96,9 +96,10 @@ def tools_id():
         for f in sorted(os.listdir(SOURCES[d])):
             if f.endswith((".py", ".h", ".c")):
                 h.update(f.encode() + open(os.path.join(SOURCES[d], f), "rb").read())
-    hot = os.path.join(SOURCES["recompiler"], "hot")   # (the hot function lists)
-    for f in sorted(os.listdir(hot)) if os.path.isdir(hot) else []:
-        h.update(f.encode() + open(os.path.join(hot, f), "rb").read())
+    for d in ("hot", "calls"):                         # (the hot function lists, the indirect calls' usual targets)
+        lists = os.path.join(SOURCES["recompiler"], d)
+        for f in sorted(os.listdir(lists)) if os.path.isdir(lists) else []:
+            h.update(f.encode() + open(os.path.join(lists, f), "rb").read())
     h.update(" ".join(CFLAGS + COLD_FLAGS).encode())
     return h.hexdigest()[:16]
 

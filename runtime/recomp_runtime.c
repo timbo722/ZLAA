@@ -54,8 +54,11 @@ static int dispatch_ready;
 static struct front { uint64_t addr, fn, check, pad; } __attribute__((aligned(32))) front[1u << FRONT_BITS];
 static int front_off;
 
+static void calls_start(void);
+
 static void dispatch_build(void) {
     front_off = getenv("LAA_NO_CALL_CACHE") != NULL;
+    calls_start();
     dispatch = calloc(1u << DISPATCH_BITS, sizeof *dispatch);
     if (!dispatch) { fprintf(stderr, "recomp: out of memory\n"); abort(); }
     for (uint64_t i = 0; i < game_func_count; i++) dispatch_put(game_funcs[i].addr, game_funcs[i].fn);
@@ -87,7 +90,98 @@ void recomp_set_target(uint64_t addr, RecompFunc fn) {
     front_forget(addr);
 }
 
+/* LAA_RECORD_CALLS=file: which functions each indirect call site calls, for the recompiler (tools/hot/make_calls.py:
+ * recompiler/calls/<main build id>.txt; a site that nearly always calls the same function gets a direct call to it,
+ * the lookup kept for other targets). A site is the BLR before the return address (X30 - 4; other callers of
+ * recomp_call_addr leave other values there: the recompiler only takes sites that are BLRs). Lines "site target count"
+ * (hex, decimal), this session's counts so far, saved every 20 s. Targets that are replaced (hle_replace) are left out:
+ * a direct call would go past the replacement. */
+#define CALLS_BITS 18
+static struct call_rec { uint64_t site, target, count; } *calls;
+static int calls_on;
+static pthread_mutex_t calls_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t calls_used;
+
+static RecompFunc dispatch_get(uint64_t addr) {
+    for (uint64_t k = dispatch_slot(addr); dispatch[k].addr; k = (k + 1) & ((1u << DISPATCH_BITS) - 1))
+        if (dispatch[k].addr == addr) return dispatch[k].fn;
+    return NULL;
+}
+
+static void *calls_saver(void *arg) {
+    const char *path = arg;
+    char tmp[4096];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    for (;;) {
+        struct timespec ts = { 20, 0 };
+        nanosleep(&ts, NULL);
+        FILE *f = fopen(tmp, "w");
+        if (!f) { fprintf(stderr, "recomp: can't write %s\n", tmp); continue; }
+        uint64_t n = 0;
+        pthread_mutex_lock(&calls_lock);
+        for (uint64_t i = 0; i < 1u << CALLS_BITS; i++) {
+            const struct call_rec *r = &calls[i];
+            if (!r->count) continue;
+            RecompFunc own = recomp_lookup(r->target);
+            if (!own || !__atomic_load_n(&dispatch_ready, __ATOMIC_ACQUIRE) || dispatch_get(r->target) != own) continue;
+            fprintf(f, "%" PRIx64 " %" PRIx64 " %" PRIu64 "\n", r->site, r->target, r->count);
+            n++;
+        }
+        pthread_mutex_unlock(&calls_lock);
+        fclose(f);
+        if (rename(tmp, path) != 0) fprintf(stderr, "recomp: can't rename %s\n", tmp);
+        fprintf(stderr, "recomp: %" PRIu64 " call sites saved to %s\n", n, path);
+    }
+    return NULL;
+}
+
+static uint64_t calls_find(uint64_t site, uint64_t target) {   /* (an entry that is there) */
+    uint64_t k = (site * 0x9E3779B97F4A7C15ull ^ target * 0xD6E8FEB86659FD93ull) >> (64 - CALLS_BITS);
+    while (calls[k].count && !(calls[k].site == site && calls[k].target == target)) k = (k + 1) & ((1u << CALLS_BITS) - 1);
+    return k;
+}
+
+static void __attribute__((noinline)) calls_count(uint64_t site, uint64_t target) {
+    uint64_t k = (site * 0x9E3779B97F4A7C15ull ^ target * 0xD6E8FEB86659FD93ull) >> (64 - CALLS_BITS);
+    pthread_mutex_lock(&calls_lock);
+    for (uint64_t n = 0; n < 1u << CALLS_BITS; n++, k = (k + 1) & ((1u << CALLS_BITS) - 1)) {
+        struct call_rec *r = &calls[k];
+        if (r->count && r->site == site && r->target == target) { r->count++; break; }
+        if (!r->count) {
+            if (calls_used >= (1u << CALLS_BITS) * 3 / 4) break;   /* (full: newer pairs not counted) */
+            r->site = site; r->target = target; r->count = 1; calls_used++;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&calls_lock);
+}
+
+static void calls_start(void) {
+    const char *path = getenv("LAA_RECORD_CALLS");
+    if (!path || !*path) return;
+    calls = calloc(1u << CALLS_BITS, sizeof *calls);
+    if (!calls) return;
+    FILE *f = fopen(path, "r");                      /* (added to what earlier sessions saved there) */
+    if (f) {
+        uint64_t site, target, count, n = 0;
+        while (fscanf(f, "%" SCNx64 " %" SCNx64 " %" SCNu64, &site, &target, &count) == 3) {
+            calls_count(site, target);
+            uint64_t k = calls_find(site, target);
+            if (calls[k].count) calls[k].count += count - 1;
+            n++;
+        }
+        fclose(f);
+        fprintf(stderr, "recomp: %" PRIu64 " call sites from earlier sessions\n", n);
+    }
+    pthread_t t;
+    if (pthread_create(&t, NULL, calls_saver, (void *)path) != 0) return;
+    pthread_detach(t);
+    __atomic_store_n(&calls_on, 1, __ATOMIC_RELEASE);
+    fprintf(stderr, "recomp: recording indirect call sites into %s\n", path);
+}
+
 void recomp_call_addr(CPU *c, uint64_t addr) {
+    if (__builtin_expect(calls_on, 0)) calls_count(c->x[30] - 4, addr);
     struct front *e = front_slot(addr);
     if (__atomic_load_n(&e->addr, __ATOMIC_RELAXED) == addr) {
         uint64_t fn = __atomic_load_n(&e->fn, __ATOMIC_RELAXED);

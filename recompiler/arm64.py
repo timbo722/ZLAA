@@ -168,6 +168,10 @@ def bl_over_literal(word_at, pc):
 # The translator
 # --------------------------------------------------------------------------
 
+# Indirect call sites (BLR address -> the function they nearly always call), from recomp.py --calls
+CALL_TARGETS = {}
+
+
 class Translator(SimdMixin):
     """Translates instructions of one function. `ctx` supplies:
         ctx.local_label(addr) -> label name if addr is inside this function, else None
@@ -316,7 +320,14 @@ class Translator(SimdMixin):
             if kind == "br":
                 return [f"jt = {R(rn, 1)}; goto dispatch;"]
             if kind == "blr":
-                # read the target first: BLR X30 is legal
+                # read the target first: BLR X30 is legal. A site that recorded play shows calling nearly always the
+                # same function (CALL_TARGETS, recomp.py --calls) calls it directly when the target is that one
+                # (a compare instead of the lookup in recomp_call_addr), the lookup for anything else
+                hot = CALL_TARGETS.get(pc)
+                fn = self.ctx.func_name(hot) if hot is not None else None
+                if fn:
+                    return [f"{{ uint64_t t = {R(rn, 1)}; c->x[30] = {hx(pc + 4)}; "
+                            f"if (t == {hx(hot)}) {fn}(c); else recomp_call_addr(c, t); }}"]
                 return [f"{{ uint64_t t = {R(rn, 1)}; c->x[30] = {hx(pc + 4)}; recomp_call_addr(c, t); }}"]
             if kind == "ret":
                 return ["return;"]

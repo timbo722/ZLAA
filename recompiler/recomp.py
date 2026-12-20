@@ -39,6 +39,7 @@ STACK_SIZE = 1 << 20          # 1 MiB guest stack for tests
 CHUNK_INSNS = 30000           # instructions per chunk file (~1.8 MB of C, ~10 s to compile)
 COLD = set()                  # functions going to cold_*.c (--hot)
 HOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hot")
+CALLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calls")
 CACHE_MAX_INSNS = 20000       # registers in locals only in functions up to this size (all of the game: the
                               # largest has 11430; uncached, a big one took clang minutes, see cache_registers)
 
@@ -105,6 +106,30 @@ def read_hot(spec, img):
             return None
     with open(spec) as f:
         return {int(w, 16) for line in f for w in line.split("#")[0].split()}
+
+
+TAIL_TARGETS = {}               # function -> where its indirect tail calls nearly always go (--calls)
+
+
+def read_calls(spec, img):
+    """Indirect calls and the function each nearly always calls (--calls): ({BLR address: target},
+    {function: target of its indirect tail calls}), or empty ones. Lines "site target" and "tail function target"."""
+    if spec == "none":
+        return {}, {}
+    if spec == "auto":
+        main_id = next((m.build_id[:8].hex().upper() for m in img.modules if m.name == "main"), None)
+        spec = os.path.join(CALLS_DIR, f"{main_id}.txt")
+        if not os.path.isfile(spec):
+            return {}, {}
+    calls, tails = {}, {}
+    with open(spec) as f:
+        for line in f:
+            w = line.split("#")[0].split()
+            if len(w) == 2:
+                calls[int(w[0], 16)] = int(w[1], 16)
+            elif len(w) == 3 and w[0] == "tail":
+                tails[int(w[1], 16)] = int(w[2], 16)
+    return calls, tails
 
 
 def load(path, base):
@@ -434,7 +459,12 @@ def translate_function(img, funcs, start, name, size, stats, comments=True):
         body.append("    switch (jt) {")
         for pc in sorted(br_cases):
             body.append(f"    case {hx(pc)}: goto L_{pc:x};")
-        body.append("    default: recomp_call_addr(c, jt); return;  /* indirect tail call */")
+        tail = TAIL_TARGETS.get(start)           # (the function its indirect tail calls nearly always go to: --calls)
+        if tail is not None and tail in funcs:
+            body.append(f"    default: if (jt == {hx(tail)}) {{ {cname(tail)}(c); return; }} "
+                        "recomp_call_addr(c, jt); return;  /* indirect tail call */")
+        else:
+            body.append("    default: recomp_call_addr(c, jt); return;  /* indirect tail call */")
         body.append("    }")
     # (not in big functions where an indirect jump could land on any instruction, where every
     # instruction is an entry point and the C compiler spills the locals everywhere, nor in huge ones)
@@ -851,6 +881,10 @@ def main():
                     help="the functions that run in play (hex addresses, one per line): the others go to cold_*.c, "
                          "which the builders compile without optimizing (faster). auto: hot/<main build id>.txt if "
                          "there is one; none: all in funcs_*.c")
+    ap.add_argument("--calls", default="auto", metavar="FILE",
+                    help="indirect call sites and the function each nearly always calls (hex 'site target' lines, "
+                         "tools/hot/make_calls.py): those sites call it directly when it is the target. auto: "
+                         "calls/<main build id>.txt if there is one; none: no list")
     ap.add_argument("--record", action="store_true",
                     help="a library that records which functions run (to make a --hot list: tools/hot/make_hot.py): "
                          "every 20 s into $LAA_RECORD_FILE, added to what is there")
@@ -876,6 +910,13 @@ def main():
     fs = discover(img)
     progress(0.08)
     funcs = fs.funcs
+    import arm64
+    calls, tails = read_calls(args.calls, img)
+    arm64.CALL_TARGETS = {site: t for site, t in calls.items() if t in funcs}
+    TAIL_TARGETS.update({f: t for f, t in tails.items() if f in funcs and t in funcs})
+    if calls or tails:
+        print(f"  direct calls to the usual target: {len(arm64.CALL_TARGETS)} indirect call sites, "
+              f"{len(TAIL_TARGETS)} functions' indirect tail calls", file=sys.stderr)
     stats = Stats()
     comments = not args.no_comments
 
