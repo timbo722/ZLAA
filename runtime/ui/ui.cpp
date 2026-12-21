@@ -880,7 +880,10 @@ void change_setting(int row, int step) {
     config[s.var] = v ? v : "";
     save_config();
     settings_changed = 1;
+    Rml::Element *list = settings_doc->GetElementById("rows");
+    float top = list ? list->GetScrollTop() : 0;     /* (the rows are made again: the page stays where it was) */
     build_settings();
+    if (list) { settings_doc->UpdateDocument(); list->SetScrollTop(top); }
     if (Rml::Element *e = settings_doc->GetElementById("row-" + std::to_string(row))) e->Focus(true);
 }
 
