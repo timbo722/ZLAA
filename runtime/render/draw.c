@@ -76,7 +76,7 @@ void render_end_rendering_at(const char *file, int line) {
     render_gpu_mark(label);
 }
 
-/* ---- descriptor sets: from a pool per submission context, emptied when it is reused ---- */
+/* ---- descriptor sets (a draw's bindings: which buffers and textures its shaders see): from a pool per context, emptied when it is reused ---- */
 
 static VkDescriptorPool descriptor_pools[RENDER_CONTEXTS];
 
@@ -108,9 +108,9 @@ static VkDescriptorSet new_set(VkDescriptorSetLayout layout) {
     return set;
 }
 
-/* Sets already made in this submission context, by what is in them (two 64-bit hashes of the
+/* Sets already made in this context, by what is in them (two 64-bit hashes of the
  * writes, dynamic offsets left out): most draws use the same pools, shaders and textures as
- * one before them. Emptied with the context's descriptor pool. LAA_NO_SET_CACHE=1: always new. */
+ * one before them. Emptied with the context's pool of sets. LAA_NO_SET_CACHE=1: always new. */
 #define SET_CACHE 2048
 typedef struct { uint64_t h1, h2; VkDescriptorSetLayout layout; VkDescriptorSet set; } CachedSet;
 static CachedSet set_cache[RENDER_CONTEXTS][SET_CACHE];
@@ -128,11 +128,11 @@ static void forget_sets(int context) {               /* (recycler thread: the co
     set_cache_used[context] = 0;
 }
 
-/* Sets kept across submissions and frames (a submission's own table above was emptied ~5 times a frame, as the
+/* Sets kept across batches and frames (a context's own table above was emptied ~5 times a frame, as the
  * frame is sent in parts: ~130 sets made a frame, 3.5% of the main thread in the driver). They come from pools of
  * their own; the table starts over when it is 3/4 full, a pool is full, or a memory pool was removed (its buffer is
  * destroyed later, and a new one may get the same handle). A pool left that way is reset once the GPU is past the
- * last submission that may use its sets. LAA_NO_KEPT_SETS=1: per submission, as before. */
+ * last batch that may use its sets. LAA_NO_KEPT_SETS=1: per batch, as before. */
 #define KEPT_POOLS 4
 #define KEPT_SETS 2048
 static struct { VkDescriptorPool pool; uint64_t serial; } kept_pools[KEPT_POOLS];
@@ -271,7 +271,7 @@ static void warn_once(const char *what, uint64_t key) {
     fprintf(stderr, "render: %s (%#llx)\n", what, (unsigned long long)key);
 }
 
-/* The same targets again (the game sets them often) keep the pass going: on the tiler, ending
+/* The same targets again (the game sets them often) keep the pass going: on the Adreno (which draws in tiles), ending
  * it stores the whole target to memory and the next pass loads it back (1080p main scene:
  * two such splits, ~1 ms). */
 static void set_render_targets(const RenderTargets *rt) {
@@ -475,7 +475,7 @@ static void draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_
     float dw = (float)(db[1].x - db[0].x), dh = (float)(db[1].y - db[0].y);
     VkImageAspectFlags aspects = render_aspects(dst_format);
     int color = (aspects & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
-    /* a copy over all of dst needn't load it first (on the tiler: no read of the old image) */
+    /* a copy over all of dst needn't load it first (on the Adreno: no read of the old image) */
     int whole = n == 1 && !blend && db[0].x == 0 && db[0].y == 0 && db[1].x == (int32_t)dst_w && db[1].y == (int32_t)dst_h;
     if (color && render_pass_objects()) {
         PassKey k;
@@ -587,7 +587,7 @@ static void copy_texture(const ImageRef *src_ref, const ImageRef *dst_ref, uint3
         if (!can_blit(src->format, VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !can_blit(dst->format, VK_FORMAT_FEATURE_BLIT_DST_BIT) ||
             force_draw) {
             draw_copy(src, dst, sb, db, 0);
-            render_barrier(render_cmd());            /* (draw_copy may have moved on to another submission) */
+            render_barrier(render_cmd());            /* (draw_copy may have moved on to another batch) */
             render_image_gpu_wrote(dst);
             return;
         }
@@ -614,7 +614,7 @@ static void copy_texture(const ImageRef *src_ref, const ImageRef *dst_ref, uint3
     render_gpu_mark(label);
 }
 
-/* CopyBufferToTexture / CopyTextureToBuffer: between guest memory at `address` (rows
+/* CopyBufferToTexture / CopyTextureToBuffer: between game memory at `address` (rows
  * st.copy_row_stride apart, 0 = packed) and a region of the image. For array textures the
  * region's z / depth are layers. The buffer is the game's own memory when its pool is imported. */
 static void copy_buffer_image(uint64_t address, const ImageRef *ref, int to_buffer) {
@@ -657,7 +657,7 @@ static void copy_buffer_image(uint64_t address, const ImageRef *ref, int to_buff
         c.bufferImageHeight = ext.height;
     } else if (render_guest_buffer(address, &buffer, &offset) != 0 || offset % 4 || offset % s.fmt->bytes) {
         if (to_buffer) { warn_once("texture readback into memory that isn't in a pool", 0); return; }
-        staged = render_staging(total, &offset);    /* not in an imported pool: copy through staging */
+        staged = render_staging(total, &offset);    /* not in an imported pool: copy through the upload buffer */
         memcpy(staged, gptr(address), total);
         buffer = render_staging_buffer();
     }
@@ -868,7 +868,7 @@ static int begin_rendering(void) {
 }
 
 /* LAA_DUMP_TEXTURE=storage address (+ LAA_DUMP_DRAWS_AT=frame, LAA_DUMP_DIR): when that texture is
- * sampled in that frame, save our image of it and (1-, 2- and 4-byte formats) its guest memory */
+ * sampled in that frame, save our image of it and (1-, 2- and 4-byte formats) its game memory */
 static void dump_texture_if_asked(HostImage *h) {
     static uint64_t want = 1, done_frame = ~0ull;
     static int64_t frame;
@@ -915,14 +915,14 @@ static void put_buffer_table(uint8_t *at, const Range *r, int n) {
 }
 
 /* The last graphics c0 (storage buffer addresses of every stage): the same for both stages of a draw and for most
- * draws after it, so it is reused while the storage buffers, the pools and the submission are the same. Its offset
- * is dynamic: a new c0 per draw meant binding the descriptor set again for every draw. */
+ * draws after it, so it is reused while the storage buffers, the pools and the batch are the same. Its offset
+ * is dynamic: a new c0 per draw meant binding the set of bindings again for every draw. */
 static struct { uint64_t serial; unsigned generation; Range storage[SHADER_FRAGMENT + 1][16]; VkBuffer buffer; VkDeviceSize offset; } c0_last;
 
 static int c0_reusable(void) {
     static int off = -1;                             /* LAA_NO_C0_REUSE=1: a new one every time, as before */
     if (off < 0) off = getenv("LAA_NO_C0_REUSE") != NULL;
-    render_cmd();                                    /* (recording: a c0 kept is of this submission only) */
+    render_cmd();                                    /* (recording: a c0 kept is of this batch only) */
     return !off && c0_last.buffer && c0_last.serial == render_fence_serial() && c0_last.generation == render_pool_generation &&
            !memcmp(c0_last.storage, st.storage, sizeof c0_last.storage);
 }
@@ -935,7 +935,7 @@ static void c0_keep(VkBuffer b, VkDeviceSize off) {
     c0_last.offset = off;
 }
 
-/* The stage's descriptor writes (their set comes later: get_set), and its constant buffers'
+/* The stage's bindings (their set comes later: get_set), and its constant buffers'
  * dynamic offsets: dyn[slot] for c0..c15 */
 static int fill_stage(HostShader *sh, int stage, VkWriteDescriptorSet *writes, uint32_t *nw,
                       VkDescriptorBufferInfo *buffers, uint32_t *nb, VkDescriptorImageInfo *images, uint32_t *ni,
@@ -1109,9 +1109,9 @@ static void fill_buffer(uint64_t dst, uint64_t size, uint32_t value) {
 /* DispatchCompute (a = groups x, y, z) / DispatchComputeIndirect (a = address of the counts) */
 /* The game records each frame as one command list, so the GPU used to start only after we had
  * translated all of it (~4 ms): the game then waits for that frame on the GPU, and the two
- * together missed the 60 Hz deadline by about a millisecond. Now the work so far is submitted
+ * together missed the 60 Hz deadline by about a millisecond. Now the work so far is sent
  * whenever a new render pass is about to start (not inside one: splitting a pass costs the
- * tiler a store and a load) and enough has been recorded: the GPU works while we translate. */
+ * Adreno a store and a load of the tile memory) and enough has been recorded: the GPU works while we translate. */
 #define EARLY_SUBMIT_WORK 96                         /* (measured best on the Thor; LAA_EARLY_SUBMIT=n) */
 static void submit_early(void) {
     static int every = -1;
@@ -1184,7 +1184,7 @@ void render_stats(void) {
 }
 
 /* LAA_TRACE_SYNC: where a slow command's time went (exec.c prints it): shaders, resources
- * (descriptors, textures), render pass begin, pipeline */
+ * (bindings, textures), render pass begin, pipeline */
 int render_prof_on;
 double render_prof[4];
 static double prof_clock(void) {
@@ -1293,7 +1293,7 @@ static void draw(const Cmd *r, int indexed) {
         fprintf(stderr, "\n");
     }
 
-    /* resources first: making a descriptor set may have to submit work (which ends rendering) */
+    /* resources first: making a set of bindings may have to send work (which ends rendering) */
     double prof_t0 = render_prof_on ? prof_clock() : 0;
     VkWriteDescriptorSet writes[2 * 50];
     VkDescriptorBufferInfo buffers[2 * 18];

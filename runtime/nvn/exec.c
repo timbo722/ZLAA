@@ -39,10 +39,10 @@
 
 static int sync_tracing(void);
 
-/* One GPU: submissions and presents from different game threads take turns. */
+/* One GPU: sending work and showing frames from different game threads take turns. */
 static pthread_mutex_t gpu_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* guest memory, in order with the GPU's work when there is a GPU */
+/* the game's memory, in order with the GPU's work when there is a GPU */
 static void gpu_write(uint64_t address, const void *data, uint32_t size) {
 #ifdef LAA_HAVE_SDL
     if (render_active()) { render_guest_write(address, data, size); return; }
@@ -139,14 +139,14 @@ static void run_list(uint64_t at, int depth) {
 }
 
 /* LAA_FRAME_STATS: with each "frame N presented", how the last 300 frames went: time between
- * presents (and how many took over 20 ms, i.e. missed a vsync), time in submissions (recording
+ * presents (and how many took over 20 ms, i.e. missed a vsync), time spent sending work (recording
  * plus waiting for the GPU) and in present */
 static int frame_stats = -1;
 static struct { double last, interval, interval_max, submit, present; int slow; } fs;
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static uint64_t frames;
 
-/* LAA_TRACE_SYNC=frame: a timeline of 3 frames from that one: submissions, presents, GPU waits */
+/* LAA_TRACE_SYNC=frame: a timeline of 3 frames from that one: work sent, frames shown, GPU waits */
 int nvn_sync_tracing(void) { return sync_tracing(); }
 
 static int sync_tracing(void) {                    /* (+ LAA_TRACE_SYNC_FRAMES=n, default 3) */
@@ -183,7 +183,7 @@ int nvn_sync_wait(const Sync *s, uint64_t timeout_ns) {
         s = &capped;
         return render_active() ? render_wait_serial(capped.serial, timeout_ns) : 0;
     }
-    /* LAA_TRACE_SYNC=frame: for 3 frames from that one, each wait: for which submission (and
+    /* LAA_TRACE_SYNC=frame: for 3 frames from that one, each wait: for which batch of work (and
      * the newest submitted / finished then), how long it took, who called */
     if (sync_tracing() && render_active() && s->serial) {
         uint64_t newest = render_fence_serial(), done = render_serial_completed();
@@ -231,7 +231,7 @@ void nvn_execute(uint64_t handle) {
 static struct timespec next_vblank;
 
 /* LAA_SCREENSHOT=dir: save every 300th frame (LAA_SCREENSHOT_EVERY=n) as dir/frame_NNNNNN.png.
- * The picture comes from the texture's guest memory. */
+ * The picture comes from the texture's the game's memory. */
 static void screenshot(uint64_t texture, const int32_t crop[4]) {
     static const char *dir;
     static uint64_t every, from, to;                 /* (+ LAA_SCREENSHOT_FROM / _TO=frame: only then) */
@@ -331,7 +331,7 @@ void nvn_write_texture(uint64_t texture, const uint8_t *rgba, uint32_t width, ui
         return;
     }
 #endif
-    /* no GPU: into guest memory, in the texture's own layout */
+    /* no GPU: into the game's memory, in the texture's own layout */
     const Texture *t = gptr(texture);
     TexShape s;
     tex_shape(&t->d, &s);
@@ -458,8 +458,8 @@ static void adpf_frame(void) {
 
 /* LAA_STALL_PROFILE=ms: when the game's main thread goes that long without presenting, a watchdog
  * samples where it is (every 2 ms, by a signal: its pc, lr and frame-pointer chain), and when the
- * frame finally comes, prints the functions the stall was spent in (f_<guest address>: game code).
- * For pauses the sync trace can't see (no submission, wait or file read in them). */
+ * frame finally comes, prints the functions the stall was spent in (f_<game address>: game code).
+ * For pauses the sync trace can't see (no work sent, wait or file read in them). */
 #ifdef __linux__
 #define STALL_SAMPLES 512
 #define STALL_DEPTH 20
@@ -703,7 +703,7 @@ void nvn_present(const Window *w, uint64_t texture) {
 #ifdef __linux__
     stall.last_present = now_ms();
 #endif
-    /* LAA_PEEK=address,words,frame: print guest memory as floats (and hex) at that frame (debugging) */
+    /* LAA_PEEK=address,words,frame: print the game's memory as floats (and hex) at that frame (debugging) */
     static uint64_t peek_addr, peek_words, peek_frame;
     static int peek_init;
     if (!peek_init) {

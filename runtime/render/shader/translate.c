@@ -5,9 +5,11 @@
  * Control flow. SPIR-V only allows "structured" control flow (if/else, loops, switch, each
  * with a declared merge point), while Maxwell code jumps freely. So:
  *   - a shader with no jumps is emitted straight;
- *   - otherwise we cut it into basic blocks and write them as real loops and ifs ("structured
- *     control flow" below: the Adreno compiler makes much better code of it; jump tables become switches);
- *   - code that can't be written so (irreducible jumps, a predicated BRX; LAA_DISPATCH_LOOP=1 for all) is
+ *   - otherwise we cut it into blocks (runs of code with no jumps in or out) and write them as real
+ *     loops and ifs ("structured control flow" below: the Adreno compiler makes much better code of
+ *     it; jump tables become switches);
+ *   - code that can't be written so (jumps into the middle of loops, a jump table taken only sometimes;
+ *     LAA_DISPATCH_LOOP=1 for all) is
  *         pc = 0; loop { switch (pc) { case 0: ...; pc = 3; break; case 1: ... } }
  *     which is structured whatever the jumps are. Each block ends by setting pc. A pc that is no
  *     block, or more than DISPATCH_LIMIT jumps in one invocation, ends the shader (writing its
@@ -279,7 +281,7 @@ static uint32_t component_ptr(T *t, SpvStorageClass sc, uint32_t vec_var, uint32
     return chain;
 }
 
-/* This invocation's lane in its subgroup (the GPU runs 32 of them together as a "warp") */
+/* This pixel's (or vertex's) place in its group (the GPU runs 32 of them together as a "warp") */
 uint32_t subgroup_lane(T *t) {
     if (!t->in_lane) {
         t->in_lane = builtin_var(t, SpvStorageClassInput, t->t_u32, SpvBuiltInSubgroupLocalInvocationId);
@@ -426,7 +428,7 @@ static uint32_t word_ptr(T *t, uint32_t addr, uint32_t byte_offset) {
 }
 
 /* ---- local memory: LDL / STL ----
- * Each invocation's own scratch memory (spilled registers, small arrays indexed by a register).
+ * Each pixel's (or vertex's) own scratch memory (registers that didn't fit, small arrays indexed by a register).
  * It becomes an array of uints in the function; its size is in the shader header (graphics; for
  * compute, a guess). An index past the end is clamped: SPIR-V has no out-of-bounds accesses. */
 static uint32_t local_word_ptr(T *t, uint32_t byte_addr, uint32_t word) {
@@ -975,7 +977,7 @@ static int sx_dominates(Sx *x, int a, int b) {           /* (a dominates b) */
     }
 }
 
-/* the CFG analysis; 0 if the code can be written structured */
+/* the analysis of how the code jumps around; 0 if the code can be written as plain loops and ifs */
 static int sx_analyse(Sx *x) {
     T *t = x->t;
     int nb = x->nb = (int)t->nblocks;

@@ -460,7 +460,7 @@ static int compile_all(const char *gen, const char *obj) {
         if (l > 2 && strcmp(e->d_name + l - 2, ".c") == 0) snprintf(sources[n++], sizeof sources[0], "%s", e->d_name);
     }
     if (d) closedir(d);
-    snprintf(sources[n++], sizeof sources[0], "game_abi.c");   /* (from the runtime: the library's ABI id) */
+    snprintf(sources[n++], sizeof sources[0], "game_abi.c");   /* (from the runtime: the library's version fingerprint) */
     static double bytes[512];                        /* each file's size: what the progress counts */
     double total_bytes = 0, done_bytes = 0, compiled_bytes = 0, c_start = now_s();
     for (int i = 0; i < n; i++) {

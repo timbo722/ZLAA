@@ -4,12 +4,12 @@
  * Presenting runs on its own thread. The game thread (render_present) records, after the
  * frame's rendering, a scaled copy of the shown texture into one of OUT_SLOTS window-sized
  * images (drawn: scaled, flipped and converted to the window's format; vkCmdBlitImage is slow on
- * the Adreno), adds the FPS box, and hands the slot over. The present thread acquires a swapchain
- * image, copies the slot into it (same size and format: a plain copy) and presents. Acquiring waits for the display, and Android's queueBuffer sleeps ~2 ms a
+ * the Adreno), adds the FPS box, and hands the slot over. The present thread gets one of the
+ * screen's images (from Vulkan's "swapchain"), copies the slot into it (same size and format: a plain copy) and presents. Acquiring waits for the display, and Android's queueBuffer sleeps ~2 ms a
  * frame on the Thor (a system frame-pacing library): neither holds up the game any more. If the
  * game hands over frames faster than the display takes them, the older waiting one is dropped.
  *
- * The shown texture comes from its VkImage when the GPU rendered it; otherwise from guest
+ * The shown texture comes from its VkImage when the GPU rendered it; otherwise from the game's
  * memory: converted from the Tegra block-linear layout to rows (layout.c) and uploaded first.
  */
 #include "render_internal.h"
@@ -29,7 +29,7 @@ static int surface_lost;             /* the window is gone: frames are dropped u
 
 pthread_mutex_t render_queue_lock = PTHREAD_MUTEX_INITIALIZER;   /* vk.queue is used by two threads */
 
-static struct {                      /* textures the GPU didn't render: uploaded from guest memory */
+static struct {                      /* textures the GPU didn't render: uploaded from the game's memory */
     VkBuffer staging;                /* CPU-visible copy of the texture */
     VkDeviceMemory staging_mem;
     void *staging_ptr;

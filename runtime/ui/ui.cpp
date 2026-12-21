@@ -565,7 +565,7 @@ void poll_picking() {
     }
 }
 
-/* ---- Build Game: the game's code built on the device (the host's builder), with its progress ---- */
+/* ---- Build Game: the game's code built on the device (host/builder.c), with its progress ---- */
 int build_shown_step = -1;
 
 /* How warm the device may get while it builds (config LAA_BUILD_SPEED: 0 cool, 1 balanced, 2 fast) */

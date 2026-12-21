@@ -35,7 +35,7 @@ try:
 except ImportError:
     _cs = None
 
-STACK_SIZE = 1 << 20          # 1 MiB guest stack for tests
+STACK_SIZE = 1 << 20          # 1 MiB stack for tests
 CHUNK_INSNS = 30000           # instructions per chunk file (~1.8 MB of C, ~10 s to compile)
 COLD = set()                  # functions going to cold_*.c (--hot)
 HOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hot")
@@ -192,7 +192,7 @@ class FuncContext:
 
 # Where a BR goes. The compiler uses it for two things: switch statements (a jump table: the
 # targets are in the function, listed in the table) and tail calls through a code pointer loaded
-# from memory (PLT stubs, virtual functions). Anything else could land on any instruction: then
+# from memory (links to other files, C++ virtual functions). Anything else could land on any instruction: then
 # every instruction is a label and the dispatch lists them all (huge functions like that took
 # clang minutes each: its loop optimizations see the whole function as one loop).
 _WRITE_RE = re.compile(r"c->x\[(\d+)\] = (?!=)")
@@ -210,7 +210,7 @@ WIDE_SITES = {
     "909E904AF78AC1B8": [(0x1092C, 0xBD4BA520, 0), (0x852AD4, 0xBD457369, 9)],   # 1.0.1 (and 1.1.0)
 }
 WIDE_FEATURE = "zlaa-features: wide-aspect"
-_WIDE = {}                                           # guest address -> float register (wide_sites)
+_WIDE = {}                                           # game address -> float register (wide_sites)
 
 
 # Game options built into the game code, read through variables the runtime sets (game_lib.c). Each site is checked
@@ -233,7 +233,7 @@ OPTION_SITES = {
     "909E904AF78AC1B8": [(0xF53D90, 0xB9028408, "rate"), (0xF53638, 0x540002CB, "snap"),     # 1.0.1 (and 1.1.0)
                          (0xDED9F0, 0xD10103FF, "move")] + _WALK,
 }
-_OPTION = {}                                         # guest address -> "rate" / "snap" / "move"
+_OPTION = {}                                         # game address -> "rate" / "snap" / "move"
 
 
 def option_sites(img):
@@ -333,7 +333,7 @@ def _br_targets(img, funcs, start, size, br_pc):
     if re.search(rf"c->x\[{d}\] = ld64\(", _writes(tr, dd[1], dd[0])[1]):
         return []                                            # a code pointer from memory: a tail call
     if any("c->x[30] = ld64(" in _writes(tr, img.word(pc), pc)[1] for pc in range(max(start, br_pc - 32), br_pc, 4)):
-        return []                                            # after the epilogue (LR restored): a tail call
+        return []                                            # after the function's ending (return address restored): a tail call
 
     def value(reg, before, depth=0):
         """x<reg>'s value at `before` if it is an address made by adrp/adr (+ add #imm, mov), and
@@ -528,7 +528,7 @@ def translate_function(img, funcs, start, name, size, stats, comments=True):
             body.append("    default: recomp_call_addr(c, jt); return;  /* indirect tail call */")
         body.append("    }")
     # (not in big functions where an indirect jump could land on any instruction, where every
-    # instruction is an entry point and the C compiler spills the locals everywhere, nor in huge ones)
+    # instruction is an entry point and the C compiler has to keep the locals in memory everywhere, nor in huge ones)
     # (nor in cold functions: compiled at -O0, where the locals are stack slots anyway: 20% smaller, 17% faster to
     # compile)
     cache = not os.environ.get("RECOMP_NO_REGISTER_CACHE") and size // 4 <= CACHE_MAX_INSNS and not (len(br_cases) > 300) \
@@ -563,28 +563,28 @@ def finish_function(t):
     return out
 
 
-# Guest registers live in local variables inside each function (X0..X30, XSP) instead of the CPU
-# struct: the C compiler can't tell that guest memory (c->mem + address) never overlaps the
+# The game's registers live in local variables inside each function (X0..X30, XSP) instead of the CPU
+# struct: the C compiler can't tell that game memory (c->mem + address) never overlaps the
 # struct, so with c->x[n] it stored every register write and reloaded registers after every
-# guest memory store. Locals can't overlap memory: they stay in host registers, like native
+# store to game memory. Locals can't overlap memory: they stay in the CPU's registers, like normal
 # code. The struct is brought up to date only where someone else can look: before calls that
-# read or change registers (other guest functions, indirect calls, SVCs, error reports) the
-# caller-saved registers (X0-X18, X30) this function wrote and SP are stored, and afterwards the
-# caller-saved ones it uses are reloaded; the same stores happen before each return. By the
-# AArch64 calling convention, X19-X29 and SP come back from a call unchanged, and a function
+# read or change registers (other game functions, calls through pointers, kernel calls, error reports) the
+# registers a call may change (X0-X18, X30) this function wrote and SP are stored, and afterwards the
+# ones of those it uses are reloaded; the same stores happen before each return. By the
+# ARM64 calling convention (the rules every compiled function follows), X19-X29 and SP come back from a call unchanged, and a function
 # doesn't depend on its caller's X19-X29 (it may save and restore them, which leaves our locals
-# right). So X19-X29 in the struct can be stale (only crash reports show it). Not every callee
+# right). So X19-X29 in the struct can be stale (only crash reports show it). Not every called function
 # keeps the convention: jumps into the middle of other code (B to another "function"), indirect
 # jumps, and the compiler's outlined fragments (tiny functions that use whatever registers their
 # call site had) - so for those all written registers are stored and all used ones reloaded.
 # Which functions keep it is found by a first pass over all of them (follows_abi, NON_ABI).
 NON_ABI = set()           # functions that read X19-X29 before saving or setting them, or change them unsaved
-# By the convention a callee doesn't read the scratch registers X9-X17 (X16/X17 may even be changed on the way, by
-# a veneer): before calling one that doesn't (not in SCRATCH_IN), they aren't stored. Fewer stores: less code to run
+# By the convention a called function doesn't read the scratch registers X9-X17 (X16/X17 may even be changed on the way, by
+# a small jump helper): before calling one that doesn't (not in SCRATCH_IN), they aren't stored. Fewer stores: less code to run
 # and to compile (call sequences were a quarter of the generated C).
 SCRATCH_IN = set()
 SCRATCH_REGS = {f"X{n}" for n in range(9, 18)}
-FUNC_INFO = {}            # first pass: name -> (keeps the convention itself, saves X19-X28, direct callees)
+FUNC_INFO = {}            # first pass: name -> (keeps the convention itself, saves X19-X28, functions it calls directly)
 
 
 def find_non_abi():
@@ -717,7 +717,7 @@ def unroll_lanes(line):
         i = j
 
 
-# Guest memory's base in a local too (M = c->mem): read through c it is loaded again after every store to guest
+# The game memory's start in a local too (M = c->mem): read through c it is loaded again after every store to game
 # memory (see mld64 in recomp_runtime.h). The atomic and vector helpers keep c (they use more of it).
 _MEM_RE = re.compile(r"\b(ld|st)(8|16|32|64)\(c, ")
 _USED_RE = re.compile(r"\b(X\d+|XSP)\b")
@@ -745,7 +745,7 @@ def cache_registers(lines):
     field = lambda n: "c->sp" if n == "XSP" else f"c->x[{n[1:]}]"
     callee_saved = lambda n: n == "XSP" or 19 <= int(n[1:]) <= 29
     store = "".join(f"{field(n)} = {n}; " for n in written if n == "XSP" or not callee_saved(n))
-    store_args = "".join(f"{field(n)} = {n}; " for n in written                 # (for callees not in SCRATCH_IN)
+    store_args = "".join(f"{field(n)} = {n}; " for n in written                 # (for called functions not in SCRATCH_IN)
                          if n == "XSP" or not (callee_saved(n) or n in SCRATCH_REGS))
     load = "".join(f"{n} = {field(n)}; " for n in used if not callee_saved(n))
     store_all = "".join(f"{field(n)} = {n}; " for n in written)
@@ -787,7 +787,7 @@ def cache_registers(lines):
 def emit_image(img):
     out = ["", "/* ---- program memory image (test builds only) ---- */", "#include <stdlib.h>"]
     for idx, seg in enumerate(img.segments):
-        data = bytes(seg.data).rstrip(b"\0")   # trailing zeros (.bss) come from calloc
+        data = bytes(seg.data).rstrip(b"\0")   # trailing zeros (and the zeroed .bss part) come from calloc
         out.append(f"static const uint8_t seg{idx}[{max(len(data), 1)}] = {{")
         for k in range(0, len(data), 24):
             out.append("    " + ",".join(str(b) for b in data[k:k + 24]) + ",")

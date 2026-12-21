@@ -1,5 +1,6 @@
 /*
- * cheats.c - cheat codes: Atmosphère's cheat VM (docs/features/cheats.md in Atmosphère), run once a frame.
+ * cheats.c - cheat codes: a small interpreter for Atmosphère's cheat code format (docs/features/cheats.md in
+ * Atmosphère), run once a frame.
  * See cheats.h.
  */
 #include "cheats.h"

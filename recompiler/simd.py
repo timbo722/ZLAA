@@ -37,7 +37,7 @@ def ones(size):
 
 # Whole-register operations as the compiler's own vector types (GCC/Clang vector extensions) instead of a statement
 # per lane: one IR operation for the compiler instead of 2-16 (vector-heavy files compiled ~20% faster). Emitted at
-# the top of every generated file (not in the runtime headers: the game library's ABI id stays the same).
+# the top of every generated file (not in the runtime headers: the game library's version fingerprint stays the same).
 # VL(T, reg): a register's 128 bits as vector type T; VS(v): a vector's 128 bits as a V128.
 VEC_HELPERS = """typedef uint8_t vu8 __attribute__((vector_size(16)));
 typedef uint16_t vu16 __attribute__((vector_size(16)));

@@ -8,7 +8,7 @@ Every A64 instruction is exactly 32 bits. The top-level split uses bits 28:25
     101x  branches, exceptions, system (B, BL, CBZ, RET, SVC, NOP, ...)
     x1x0  loads and stores             (LDR, STR, LDP, STP, ...)
     x101  data processing, register    (ADD reg, CSEL, MUL, UDIV, ...)
-    x111  SIMD and floating point      (not supported yet)
+    x111  SIMD and floating point      (vector instructions: simd.py)
 
 The generated C uses the CPU struct from runtime/recomp_runtime.h:
     c->x[0..30]  general registers X0-X30   (Wn is the low 32 bits of Xn)

@@ -1,22 +1,22 @@
 /*
- * host/main.c - the host program: desktop (Linux) and Android.
+ * host/main.c - the app's main program: desktop (Linux) and Android.
  *
  *   laa_host <exefs dir> [--romfs DIR] [--headless] [--dump-image FILE]
  *
  * On Android this is libmain.so: SDL's Java activity loads it and calls main() (SDL renames
  * it SDL_main). There is no command line there; everything lives in the app's own folder,
  * /storage/emulated/0/Android/data/<package>/files ("the app folder", adb can push to it):
- *   exefs/, romfs/   the player's own dump
+ *   exefs/, romfs/   the player's own game files
  *   env.txt          KEY=VALUE lines, set as environment variables (LAA_* options)
  *   log.txt          everything the runtime prints (also sent to logcat, tag ZLAA)
  *   save/            the game's saves
- * Reserves guest memory, loads the game's modules from the player's own dump, opens a window
+ * Reserves the game's memory, loads the game's program files from the player's own game files, opens a window
  * (SDL3 + Vulkan; --headless: none), then starts the game the way the Switch kernel would.
  * The game runs on its own threads; this thread handles the window's events.
- * Set LAA_TRACE_SVC=1 to log every SVC, LAA_TRACE_IPC=1 to log every service command.
+ * Set LAA_TRACE_SVC=1 to log every kernel call (SVC), LAA_TRACE_IPC=1 to log every service command.
  *
  * The RomFS is the extracted folder, by default "romfs" next to the ExeFS folder.
- * --dump-image writes the loaded modules' memory to FILE (and doesn't run anything) so
+ * --dump-image writes the loaded program files' memory to FILE (and doesn't run anything) so
  * tests/check_loader.py can compare it byte for byte with what the recompiler saw.
  */
 #include "recomp_runtime.h"
@@ -950,7 +950,7 @@ static void fatal_message(const char *text) {
 #endif
 
 /* Tilt-Shift Blur off (LAA_TILT_SHIFT=0): the post-process looks its blur's shader parameters up by the name
- * "PFXTiltShiftParam" in main's .rodata, once at boot; under another name its shader gets none and draws no blur (as
+ * "PFXTiltShiftParam" in main's read-only data, once at boot; under another name its shader gets none and draws no blur (as
  * the community "blur removal" patches do). Changed before the game starts: the next start after the setting. */
 static void tilt_shift(const GameImage *img) {
     const char *v = getenv("LAA_TILT_SHIFT");
@@ -1018,7 +1018,7 @@ static void find_catchup_limits(const GameImage *img) {
 
 /* Fill Screen, on a screen wider than 16:9 (most phones: 19.5:9 to 20:9): the game's 3D view drawn as wide as the
  * screen (the game library's aspect sites read recomp_wide_aspect), its HUD laid out in a 16:9 part in the middle (the
- * HUD's horizontal scale, 2/1280 in main's .rodata, made 2/(720 x aspect)), and the picture stretched over the
+ * HUD's horizontal scale, 2/1280 in main's read-only data, made 2/(720 x aspect)), and the picture stretched over the
  * screen. Off, or with game code made before Fill Screen: the 16:9 picture with black bars at the sides. */
 static void fill_screen(void *window, const GameImage *img) {
     int w = 0, h = 0;

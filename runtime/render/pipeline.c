@@ -28,7 +28,7 @@ static HostShader *shader_buckets[SHADER_BUCKETS];
 static VkBuffer capture_buffer;
 static float *capture_ptr;
 
-/* A small buffer that shaders write through its GPU address and the CPU reads (host-visible, coherent) */
+/* A small buffer that shaders write through its GPU address and the CPU reads (memory both can see, always up to date) */
 static void *debug_buffer(VkDeviceSize size, VkBuffer *buffer, uint64_t *address) {
     VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
                               .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
@@ -659,7 +659,7 @@ static uint32_t hash(const void *p, size_t n) {   /* (8 bytes a step: one a step
 }
 
 /* LAA_PIPE_STATS=fs,fs (hex) or all: the driver's statistics of pipelines with those fragment shaders (registers,
- * spills, private memory: beach freeze test) */
+ * values pushed out to memory, private memory: beach freeze test) */
 static int pipe_stats_wanted(uint64_t fs) {
     const char *list = getenv("LAA_PIPE_STATS");
     if (!vk.pipe_stats || !list) return 0;
@@ -940,7 +940,7 @@ static void start_compile_threads(void) {        /* (main thread) */
 /* Shaders the driver has compiled (in a pipeline made from them: a warm-up or a draw's, this run or, from the
  * remembered pipelines, an earlier one: the pipeline cache has them): a new pipeline of those takes it ~0.2 ms, one
  * with another shader ~45 ms. A draw waits only for the first kind; waiting for the other only missed a frame
- * before skipping the draw anyway. By guest address (+ a vertex variant's added outputs), as remembered keys. */
+ * before skipping the draw anyway. By game address (+ a vertex variant's added outputs), as remembered keys. */
 #define COMPILED_SLOTS 16384
 static uint64_t compiled_modules[COMPILED_SLOTS];
 static pthread_mutex_t compiled_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1058,7 +1058,7 @@ VkPipeline render_pipeline(const PipelineKey *k) {
 
 /* ---- remembered pipelines ----
  * Every pipeline made is written down (LAA_CACHE_DIR/pipeline_keys.bin: its PipelineKey, shaders
- * by guest address), and on later runs made again AHEAD: as soon as both its shaders are translated
+ * by game address), and on later runs made again AHEAD: as soon as both its shaders are translated
  * (the game sets up a scene's programs while it loads), on the compile threads, after any a draw
  * waits for. Before, the first load of a session made 140 pipelines while the scene showed, and
  * ~260 draws were skipped (things popped in); a second load had them all. The Vulkan pipeline

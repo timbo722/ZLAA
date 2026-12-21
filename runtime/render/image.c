@@ -1,9 +1,9 @@
 /*
  * image.c - Vulkan images for the game's textures.
  *
- * Each guest texture the GPU touches gets a VkImage, found by its storage address and
+ * Each of the game's textures the GPU touches gets a VkImage, found by its memory address and
  * description. A texture the game filled from the CPU (most of them: they come from its
- * files) is uploaded from guest memory the first time it is used; one the GPU renders into
+ * files) is copied from the game's memory the first time it is used; one the GPU renders into
  * lives only in its VkImage. All images stay in VK_IMAGE_LAYOUT_GENERAL, which every use
  * allows, so we never track layouts (slower on some GPUs; fine for now).
  */
@@ -114,7 +114,7 @@ static void create(HostImage *h) {
     if (!compressed) usage |= depth_stencil ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     /* Views in another format only where the format has an sRGB/UNORM twin, and with the list
      * of the two: an image that may be viewed in any format loses the Adreno's framebuffer
-     * compression (UBWC), which made clears, copies and passes 2-4x slower on the Thor. */
+     * compression (UBWC, the Adreno's own), which made clears, copies and passes 2-4x slower on the Thor. */
     h->view_format = srgb_twin(h->format);
     VkFormat formats[2] = { h->format, h->view_format };
     VkImageFormatListCreateInfo list = { .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
@@ -156,7 +156,7 @@ static void create(HostImage *h) {
 
 static int is_astc(VkFormat f) { return f >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; }
 
-/* The same texels read as sRGB or as UNORM: the one other format a view of f may have */
+/* The same pixels read as sRGB or as UNORM: the one other format a view of f may have */
 static VkFormat srgb_twin(VkFormat f) {
     static const VkFormat pairs[][2] = {
         { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB }, { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB },
@@ -217,7 +217,7 @@ HostImage *render_image(const Texture *t) {
     create(h);
     h->next = buckets[b];
     buckets[b] = h;
-    if (t->d.flags & TEXTURE_FLAG_COMPRESSIBLE) {   /* (its guest memory means nothing: start it at 0 */
+    if (t->d.flags & TEXTURE_FLAG_COMPRESSIBLE) {   /* (its game memory means nothing: start it at 0 */
         static const VkClearValue zero;              /* rather than copying megabytes of it, cheap */
         render_image_clear(h, &zero, h->aspects);    /* as a pass's loadOp) */
     } else {
@@ -229,11 +229,11 @@ HostImage *render_image(const Texture *t) {
 /* ---- CPU writes ----
  * On the Switch, CPU and GPU share memory, so a game may change a texture by just writing
  * its memory (the font cache does: glyphs are drawn into it as text needs them). Our image is
- * a copy, so we notice changes by hashing the guest memory before an image is used:
+ * a copy, so we notice changes by fingerprinting (hashing) the game's memory before an image is used:
  *   - an image that changed recently ("hot") is checked every frame;
  *   - others at most every CHECK_EVERY frames, within a per-frame byte budget;
  *   - an image the GPU writes (a render target) isn't checked while the GPU keeps writing it.
- *     After GPU_QUIET frames without, its guest memory is hashed again as the new baseline:
+ *     After GPU_QUIET frames without, its memory is fingerprinted again as the new baseline:
  *     some images are cleared by the GPU once, then filled by the CPU (glyph caches). */
 #define CHECK_EVERY 30
 #define CHECK_BUDGET (6u << 20)                      /* bytes per frame, for images that aren't hot (spread out) */
@@ -315,7 +315,7 @@ static float small_float(uint32_t v, int mbits) {
     return ldexpf(1.0f + (float)m / (float)(1u << mbits), (int)e - 15);
 }
 
-/* HDR images (B10G11R11): read the raw texels, print the range of values, save x / (1 + x) */
+/* HDR images (B10G11R11): read the raw pixels, print the range of values, save x / (1 + x) */
 static int debug_dump_hdr(HostImage *h, const char *path) {
     uint64_t n = (uint64_t)h->width * h->height, offset;
     uint32_t *raw = (uint32_t *)render_staging(n * 4, &offset);
@@ -329,7 +329,7 @@ static int debug_dump_hdr(HostImage *h, const char *path) {
     if (!out) return -1;
     double sum = 0;
     float lo = 1e30f, hi = 0;
-    uint64_t special = 0, first = 0;                 /* inf/NaN texels (exponent 31 in any channel) */
+    uint64_t special = 0, first = 0;                 /* inf/NaN pixels (exponent 31 in any channel) */
     for (uint64_t i = 0; i < n; i++) {
         if ((raw[i] >> 6 & 31) == 31 || (raw[i] >> 17 & 31) == 31 || (raw[i] >> 27 & 31) == 31)
             if (!special++) first = i;
@@ -449,7 +449,7 @@ int render_tracing(void) {
     return on && f >= from && f - from < frames;
 }
 
-/* Copy the texture's guest memory into its image (all levels and layers), through the staging
+/* Copy the texture's memory into its image (all levels and layers), through the upload
  * buffer: block-linear -> rows on the CPU (layout.c), then vkCmdCopyBufferToImage. */
 static int uploading_ahead;                          /* (render_preload: for the trace) */
 
@@ -457,7 +457,7 @@ void render_upload(HostImage *h) {
     uint64_t again = h->checked;                     /* (for the trace: uploaded before) */
     h->pending_clear = 0;                            /* (the whole image is replaced: newer than a clear) */
     h->needs_upload = 0;
-    h->gpu_written = 0;                              /* (now the same as guest memory) */
+    h->gpu_written = 0;                              /* (now the same as the game's memory) */
     h->hash_valid = 1;
     h->hash = guest_hash(h);
     h->checked = frame_no;
@@ -532,7 +532,7 @@ void render_write_texture(uint64_t texture, const uint8_t *rgba, uint32_t width,
     render_image_gpu_wrote(h);
 }
 
-/* The CPU wrote texels (nvnTextureWriteTexels) into the texture's guest memory: copy that
+/* The CPU wrote pixels (nvnTextureWriteTexels) into the texture's memory: copy that
  * region (in blocks: x, y, z, width, height, depth) into the images using this storage. */
 void render_texels_written(uint64_t texture, uint32_t level, uint32_t layer, const uint32_t region[6]) {
     const Texture *t = gptr(texture);
@@ -545,7 +545,7 @@ void render_texels_written(uint64_t texture, uint32_t level, uint32_t layer, con
         if (level >= s.levels || layer >= s.layers || (h->desc.flags & TEXTURE_FLAG_LINEAR)) continue;
         LevelShape l = tex_level(&s, level);
         if (region[0] >= l.wb || region[1] >= l.hb || region[2] >= l.depth) continue;
-        render_image_flush_clear(h);                 /* (a clear before these texels comes first) */
+        render_image_flush_clear(h);                 /* (a clear before these pixels comes first) */
         uint32_t r[6] = { region[0], region[1], region[2], region[3], region[4], region[5] };
         if (r[3] > l.wb - r[0]) r[3] = l.wb - r[0];
         if (r[4] > l.hb - r[1]) r[4] = l.hb - r[1];
@@ -571,7 +571,7 @@ void render_texels_written(uint64_t texture, uint32_t level, uint32_t layer, con
 }
 
 /* Debugging (LAA_REUPLOAD=1, once per frame): upload every image the GPU hasn't drawn into
- * again from guest memory, to tell missed CPU writes from other bugs. */
+ * again from the game's memory, to tell missed CPU writes from other bugs. */
 void render_reupload_all(void) {
     for (unsigned b = 0; b < BUCKETS; b++)
         for (HostImage *h = buckets[b]; h; h = h->next)
@@ -658,7 +658,7 @@ HostImage *render_image_ready(uint64_t texture) {
 }
 
 /* Clears wait for the image's next use. If that is a render pass covering all of it, the pass
- * starts with loadOp CLEAR, which costs almost nothing on a tiler (the Adreno): a separate clear
+ * starts with loadOp CLEAR, which costs almost nothing on a GPU that draws the screen in tiles (the Adreno): a separate clear
  * writes the whole image to memory and the pass then reads it all back in. Any other use clears
  * it first (render_image_ready). Images with one level and layer only, like render targets. */
 void render_image_clear(HostImage *h, const VkClearValue *value, VkImageAspectFlags aspects) {
@@ -715,7 +715,7 @@ typedef struct ImageView {
     VkImageView handle;
 } ImageView;
 
-/* NVN swizzle (ZERO, ONE, R, G, B, A) -> Vulkan */
+/* NVN channel order (ZERO, ONE, R, G, B, A) -> Vulkan */
 static VkComponentSwizzle swizzle(uint8_t s) {
     static const VkComponentSwizzle m[6] = { VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_R,
                                              VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A };
@@ -757,8 +757,8 @@ VkImageView render_image_view(HostImage *h, const TextureView *view, int dim, in
     if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) aspect = VK_IMAGE_ASPECT_DEPTH_BIT;    /* sample depth, not stencil */
     VkImageViewCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = h->image, .viewType = type,
         .format = format,
-        /* the identity swizzle as IDENTITY: some drivers (llvmpipe) crash on explicit R/G/B/A
-         * swizzles that name channels a format doesn't have */
+        /* the plain channel order as IDENTITY: some drivers (llvmpipe) crash on explicit R/G/B/A
+         * channel orders that name channels a format doesn't have */
         .components = { sw[0] == 2 ? VK_COMPONENT_SWIZZLE_IDENTITY : swizzle(sw[0]), sw[1] == 3 ? VK_COMPONENT_SWIZZLE_IDENTITY : swizzle(sw[1]),
                         sw[2] == 4 ? VK_COMPONENT_SWIZZLE_IDENTITY : swizzle(sw[2]), sw[3] == 5 ? VK_COMPONENT_SWIZZLE_IDENTITY : swizzle(sw[3]) },
         .subresourceRange = { aspect, base_level, levels, base_layer, layers } };
