@@ -73,8 +73,6 @@ const std::vector<Setting> kSettings = {
       "On screens wider than 16:9, shows more of the world instead of black bars at the sides." },
     { "Video", "Frame Rate", "LAA_FRAME_RATE", { { "60 FPS", NULL }, { "30 FPS", "30" } }, 0,
       "30 FPS draws half as many frames: cooler and longer battery life, but less smooth." },
-    { "Video", "Screen Filter", "LAA_SCREEN_FILTER", { { "Off", NULL }, { "Game Boy", "1" }, { "Grey", "2" } }, 0,
-      "Shows the game in four shades, like the original Game Boy's green screen or a grey one." },
     { "Video", "Tilt-Shift Blur", "LAA_TILT_SHIFT", { { "On", NULL }, { "Off", "0" } }, 0,
       "The game's soft blur at the top and bottom of the screen. Off shows everything sharp." NEXT_START },
     { "Video", "Show FPS Counter", "LAA_SHOW_FPS", { { "Off", NULL }, { "On", "1" } }, 0,
