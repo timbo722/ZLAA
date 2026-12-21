@@ -939,6 +939,19 @@ static void window_shot(int s) {
     vkFreeMemory(vk.device, mem, NULL);
 }
 
+/* LAA_SCREEN_FILTER (Settings > Video > Screen Filter): 1 Game Boy (green: #0F380F #306230 #8BAC0F #9BBC0F), 2 Grey
+ * (#181818 #545454 #A0A0A0 #E2E2E2): the picture in 4 shades (screen_filter.frag), 0 = as it is */
+static int screen_filter(void) {
+    static int f, gen = -1;
+    if (gen != kernel_settings_gen) {
+        gen = kernel_settings_gen;
+        const char *v = getenv("LAA_SCREEN_FILTER");
+        f = v ? atoi(v) : 0;
+        if (f < 0 || f > 2) f = 0;
+    }
+    return f;
+}
+
 void render_present(uint64_t texture, const int32_t crop[4]) {
     static int reupload = -1;
     if (reupload < 0) reupload = getenv("LAA_REUPLOAD") != NULL;
@@ -1020,8 +1033,8 @@ void render_present(uint64_t texture, const int32_t crop[4]) {
         VkOffset3D db[2] = { { dx0, dy0, 0 }, { dx1, dy1, 1 } };
         render_image_init_layout(cmd, h);
         render_barrier(cmd);
-        render_draw_copy(cmd, render_image_view(h, &(TextureView){ 0 }, TEXDIM_2D, 0), h->width, h->height, sb, out.view[s],
-                         vk.swapchain_format, out.width, out.height, db, 1, 1, 0);
+        render_draw_copy_filtered(cmd, render_image_view(h, &(TextureView){ 0 }, TEXDIM_2D, 0), h->width, h->height, sb,
+                                  out.view[s], vk.swapchain_format, out.width, out.height, db, 1, screen_filter());
     } else {
         vkCmdBlitImage(cmd, src, src_layout, out.image[s], VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
     }

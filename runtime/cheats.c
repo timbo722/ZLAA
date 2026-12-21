@@ -8,6 +8,9 @@
 #include "kernel.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,6 +139,9 @@ static char *read_file(const char *path) {
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 static CheatsReadFn last_read_res;
+static void read_main_text_size(const char *exefs_dir);
+static void mark_code_cheats(void);
+static void write_code_patches(void);
 
 void cheats_set_reader(CheatsReadFn read_res) { last_read_res = read_res; }
 int cheats_reload(const char *exefs_dir) { return cheats_load(exefs_dir, last_read_res, 1); }
@@ -169,9 +175,135 @@ int cheats_load(const char *exefs_dir, CheatsReadFn read_res, int force) {
         if ((text = read_file(file))) { cheats_add_text(text, names[i], 0); free(text); }
         free(names[i]);
     }
+    read_main_text_size(exefs_dir);
+    pthread_mutex_lock(&lock);
+    mark_code_cheats();
+    pthread_mutex_unlock(&lock);
     cheats_set_on_list(getenv("LAA_CHEATS"));
     printf("cheats: %d for %s (%s)\n", nentries, id, cheats_folder());
     return nentries;
+}
+
+/* ---- code cheats: fixed writes into main's code, built in by Build Game ---- */
+
+static uint64_t main_text_size;                      /* (main's .text: module offsets 0..size) */
+
+static void read_main_text_size(const char *exefs_dir) {
+    main_text_size = 0;
+    char path[4200];
+    snprintf(path, sizeof path, "%s/main", exefs_dir);
+    FILE *f = fopen(path, "rb");
+    uint8_t h[0x20];
+    if (f && fread(h, 1, sizeof h, f) == sizeof h && memcmp(h, "NSO0", 4) == 0) {
+        uint32_t mem, size;
+        memcpy(&mem, h + 0x14, 4);
+        memcpy(&size, h + 0x18, 4);
+        if (mem == 0) main_text_size = size;
+    }
+    if (f) fclose(f);
+}
+
+static int length(const uint32_t *ops, int n, int ip);
+
+/* A cheat made only of stores of fixed values (type 0), at least one into main's code: its code writes (module
+ * offset, width, value) through emit (may be NULL); 0 if it isn't such a cheat */
+typedef void (*CodeWriteFn)(void *ctx, uint64_t off, unsigned w, uint64_t v);
+static int code_writes(const Entry *e, CodeWriteFn emit, void *ctx) {
+    int code = 0;
+    for (int ip = 0; ip < e->nops;) {
+        int len = length(e->ops, e->nops, ip);
+        uint32_t f = e->ops[ip];
+        if (!len || f >> 28 != 0) return 0;
+        unsigned w = f >> 24 & 0xF, m = f >> 20 & 0xF;
+        uint64_t off = (uint64_t)(f & 0xFF) << 32 | e->ops[ip + 1];
+        uint64_t v = w == 8 ? (uint64_t)e->ops[ip + 2] << 32 | e->ops[ip + 3] : e->ops[ip + 2];
+        if (m == 0 && (w == 1 || w == 2 || w == 4 || w == 8) && off + w <= main_text_size) {   /* (registers are 0) */
+            code = 1;
+            if (emit) emit(ctx, off, w, v);
+        }
+        ip += len;
+    }
+    return code;
+}
+
+static void mark_code_cheats(void) {
+    for (int i = 0; i < nentries; i++)
+        entries[i].c.code_cheat = !entries[i].c.bad && !entries[i].c.master && code_writes(&entries[i], NULL, NULL);
+}
+
+void cheats_code_folder(const char *build_id, char *out, size_t size) {
+    snprintf(out, size, "%s/.code/%.16s", cheats_folder(), build_id);
+}
+
+static void make_dirs(const char *path) {
+    char p[4200];
+    snprintf(p, sizeof p, "%s", path);
+    for (char *s = p + 1; *s; s++)
+        if (*s == '/') { *s = 0; mkdir(p, 0777); *s = '/'; }
+    mkdir(p, 0777);
+}
+
+static void emit_line(void *ctx, uint64_t off, unsigned w, uint64_t v) {
+    char *buf = ctx;
+    size_t l = strlen(buf);
+    if (l + 64 >= 65536) return;
+    l += (size_t)snprintf(buf + l, 65536 - l, "%08llX ", (unsigned long long)(off + 0x100));   /* (NSO file offsets) */
+    for (unsigned b = 0; b < w; b++) l += (size_t)snprintf(buf + l, 65536 - l, "%02X", (unsigned)(v >> (8 * b) & 0xFF));
+    snprintf(buf + l, 65536 - l, "\n");
+}
+
+static uint64_t fnv(const char *s, uint64_t h) {
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 0x100000001b3ull;
+    return h;
+}
+
+/* One IPSwitch patch file per code cheat that is on (named after a hash of "source/name", rewritten only when its
+ * text changes, so the game code's key stays the same); the others' files removed. Lock held. */
+static void write_code_patches(void) {
+    if (!*loaded_id) return;
+    char dir[4200];
+    cheats_code_folder(loaded_id, dir, sizeof dir);
+    char keep[256][32];
+    int nkeep = 0;
+    char *buf = malloc(65536);
+    for (int i = 0; i < nentries && buf; i++) {
+        const Cheat *c = &entries[i].c;
+        if (!c->code_cheat || !c->on || nkeep == 256) continue;
+        if (nkeep == 0) make_dirs(dir);
+        snprintf(buf, 65536, "// ZLAA: the cheat \"%s\" (%s), built into the game code\n@nsobid-%s\n@enabled\n", c->name,
+                 c->source, loaded_id);
+        code_writes(&entries[i], emit_line, buf);
+        strncat(buf, "@stop\n", 65536 - strlen(buf) - 1);
+        char key[260];
+        snprintf(key, sizeof key, "%s/%s", c->source, c->name);
+        snprintf(keep[nkeep], sizeof keep[nkeep], "cheat-%016llx.pchtxt", (unsigned long long)fnv(key, 0xcbf29ce484222325ull));
+        char path[4300];
+        snprintf(path, sizeof path, "%s/%s", dir, keep[nkeep++]);
+        char *old = read_file(path);
+        if (!old || strcmp(old, buf) != 0) {
+            FILE *f = fopen(path, "wb");
+            if (f) { fputs(buf, f); fclose(f); printf("cheats: \"%s\" written as a code patch (%s)\n", c->name, path); }
+        }
+        free(old);
+    }
+    free(buf);
+    DIR *d = opendir(dir);                           /* (files of cheats now off, or gone) */
+    for (struct dirent *e; d && (e = readdir(d));) {
+        if (strncmp(e->d_name, "cheat-", 6) != 0) continue;
+        int kept = 0;
+        for (int k = 0; k < nkeep; k++) kept |= strcmp(keep[k], e->d_name) == 0;
+        if (kept) continue;
+        char path[4500];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        if (unlink(path) == 0) printf("cheats: code patch %s removed\n", e->d_name);
+    }
+    if (d) closedir(d);
+}
+
+void cheats_set_code_built_in(int yes) {
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < nentries; i++) entries[i].c.code_built_in = yes && entries[i].c.code_cheat && entries[i].c.on;
+    pthread_mutex_unlock(&lock);
 }
 
 /* ---- which are on: "source/name|..." ---- */
@@ -192,6 +324,7 @@ static int listed(const char *list, const Cheat *c) {
 void cheats_set_on_list(const char *list) {
     pthread_mutex_lock(&lock);
     for (int i = 0; i < nentries; i++) entries[i].c.on = listed(list, &entries[i].c);
+    write_code_patches();
     pthread_mutex_unlock(&lock);
 }
 
@@ -216,6 +349,8 @@ void cheats_set_on(int i, int on) {
     if (i >= 0 && i < nentries) {
         entries[i].c.on = on;
         if (on) entries[i].c.writes_code = 0;        /* (tried again) */
+        if (entries[i].c.code_cheat) write_code_patches();
+        if (!on) entries[i].c.code_built_in = 0;     /* (its code stays changed until the game restarts) */
     }
     pthread_mutex_unlock(&lock);
 }
@@ -539,7 +674,13 @@ void cheats_run(uint64_t main_base, uint64_t buttons) {
                 code_written = 0;
                 if (tracing) fprintf(stderr, "cheats: running \"%s\" (buttons %#llx)\n", e->c.name, (unsigned long long)buttons);
                 run_one(e->ops, e->nops, main_base, buttons);
-                if (code_written) {
+                if (code_written && e->c.code_cheat) {
+                    e->c.writes_code = 1;            /* (its code writes are built in, or wait for Build Game) */
+                    if (!e->c.code_built_in && !e->c.master) {
+                        static int said;
+                        if (!said++) fprintf(stderr, "cheats: \"%s\" changes the game's code: not built in yet (Build Game)\n", e->c.name);
+                    }
+                } else if (code_written) {
                     e->c.writes_code = 1;
                     if (!e->c.master) e->c.on = 0;
                     fprintf(stderr, "cheats: \"%s\" changes the game's code, which can't be changed while it runs: off\n",

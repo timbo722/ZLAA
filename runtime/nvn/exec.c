@@ -12,6 +12,7 @@
 #include "../cheats.h"
 #include "../input.h"
 #include "nvn.h"
+#include "services/services.h"
 #include "kernel.h"
 #include "guest_memory.h"
 #include "game_lib.h"
@@ -640,6 +641,34 @@ static void run_cheats(void) {
     cheats_run(main_base, b);
 }
 
+/* LAA_FRAME_RATE=30 (Settings > Video > Frame Rate): the game's frame returns from its present only once two vsyncs
+ * have passed since the last one returned, so it always finds two: it updates twice (its own catch-up for missed
+ * vsyncs: the game runs at full speed) and draws once. Half the drawing: less GPU and renderer work. */
+static uint64_t catchup_cpu, catchup_gpu;           /* (main.c finds them; 0: not found) */
+void nvn_set_catchup_limits(uint64_t cpu, uint64_t gpu) { catchup_cpu = cpu; catchup_gpu = gpu; }
+
+/* 30 FPS (LAA_FRAME_RATE=30): each present returns once two vsyncs passed since the last one returned; the game counts
+ * the vsync it missed and runs an extra update (as in its own 30 fps mode), with its catch-up limits at 0 so it never
+ * forgives the missed one (its frames are cheap). Back at 60, the game's limits again. */
+static void half_rate_wait(void) {
+    static int on, gen = -1, limits_zero;
+    static uint64_t last;
+    if (gen != kernel_settings_gen) {
+        gen = kernel_settings_gen;
+        const char *r = getenv("LAA_FRAME_RATE");
+        on = r && atoi(r) == 30;
+    }
+    if (catchup_cpu && catchup_gpu && (on || limits_zero)) {
+        uint64_t cpu = on ? 0 : 13333332, gpu = on ? 0 : 14166666;   /* (the game's values; its initializers run once) */
+        memcpy(guest_mem + catchup_cpu, &cpu, 8);
+        memcpy(guest_mem + catchup_gpu, &gpu, 8);
+        limits_zero = on;
+    }
+    if (!on) { last = 0; return; }
+    if (last) vi_wait_vsync_count(last + 2);
+    last = vi_vsync_count();
+}
+
 void nvn_present(const Window *w, uint64_t texture) {
     poke_words();
     run_cheats();
@@ -772,6 +801,7 @@ void nvn_present(const Window *w, uint64_t texture) {
         if (sync_tracing()) fprintf(stderr, "sync: %.2f presented frame %" PRIu64 "\n", now_ms(), frames);
         pthread_mutex_unlock(&gpu_lock);
         if (frame_stats > 0) fs.present += now_ms() - t0;
+        half_rate_wait();
         return;
     }
 #endif

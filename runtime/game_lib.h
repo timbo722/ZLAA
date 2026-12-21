@@ -29,6 +29,16 @@ int game_lib_build_id(const char *exefs_dir, char id[17]);
 int game_lib_found_wide(void);
 int game_lib_has_wide(void);
 extern float recomp_wide_aspect;                     /* the aspect the game's 3D view uses; 0 = its own 16:9 */
+/* Game options (recomp.py OPTION_SITES): the same for Text Speed's and 360 Movement's sites */
+int game_lib_found_text(void);
+int game_lib_has_text(void);
+int game_lib_found_move(void);
+int game_lib_has_move(void);
+int game_lib_found_walk(void);
+int game_lib_has_walk(void);
+extern int recomp_text_speed;                        /* 0 the game's own, 1 Fast, 2 Instant */
+extern int recomp_move_360;                          /* 1: the stick's own direction, not one of 8 */
+extern float recomp_walk_speed;                      /* Link's walking speed x this (0: the game's own) */
 
 /* 1 if the file is a game library built against other runtime headers (an older app's: of no use) */
 int game_lib_outdated(const char *path);

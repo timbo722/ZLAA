@@ -28,6 +28,9 @@ ServiceObject *service_set_create(void);
 ServiceObject *service_set_sys_create(void);
 ServiceObject *service_hid_create(void);
 ServiceObject *service_vi_create(void);
+/* vsyncs signalled so far; waiting (at most 100 ms) until that many have been */
+uint64_t vi_vsync_count(void);
+void vi_wait_vsync_count(uint64_t target);
 ServiceObject *service_pl_create(void);
 ServiceObject *service_audren_create(void);
 ServiceObject *service_audout_create(void);

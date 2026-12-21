@@ -3,6 +3,7 @@
  */
 #define _GNU_SOURCE
 #include "mods.h"
+#include "cheats.h"
 #include "guest_memory.h"
 #include "mod_files.h"
 #include <ctype.h>
@@ -884,6 +885,10 @@ static int cmp_u64(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+static int last_code_mods, last_code_cheats;
+void mods_code_counts(int *code_mods, int *code_cheats) { *code_mods = last_code_mods; *code_cheats = last_code_cheats; }
+int mods_code_is_built_in(void) { return code_built_in; }
+
 int mods_code(const char *exefs_dir, char **paths, int max, char key[9]) {
     GameImage img;
     read_headers(exefs_dir, &img);
@@ -909,6 +914,26 @@ int mods_code(const char *exefs_dir, char **paths, int max, char key[9]) {
         }
         free(names);
     }
+    last_code_mods = total;
+    char dir[4300], id[17];                            /* the code cheats that are on (cheats.c), after the mods */
+    for (int b = 0; b < 8; b++) sprintf(id + 2 * b, "%02X", img.count > 1 ? img.mods[1].build_id[b] : 0);
+    cheats_code_folder(id, dir, sizeof dir);
+    int nn;
+    char **names = img.count > 1 && strcmp(img.mods[1].name, "main") == 0 ? patch_names(dir, &nn) : NULL;
+    for (int i = 0; names && i < nn; i++) {
+        PatchFile f;
+        const GameModule *gm;
+        uint8_t *raw;
+        size_t len;
+        if (read_patch_file(dir, names[i], &img, &f, &gm, &raw, &len) == PF_CODE && total < 256) {
+            hashes[total++] = fnv1a(raw, len, 0xcbf29ce484222325ull);
+            if (paths && n < max) paths[n++] = join(dir, names[i]);
+        }
+        free_patch_file(&f, raw);
+        free(names[i]);
+    }
+    free(names);
+    last_code_cheats = total - last_code_mods;
     key[0] = 0;
     if (total) {                                       /* (the files' contents, in any order: the same key) */
         qsort(hashes, (size_t)total, sizeof *hashes, cmp_u64);

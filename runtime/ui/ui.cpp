@@ -71,6 +71,12 @@ const std::vector<Setting> kSettings = {
       "Docked renders at up to 1080p: sharper, but uses more power." },
     { "Video", "Fill Screen", "LAA_FILL_SCREEN", { { "On", NULL }, { "Off", "0" } }, 0,
       "On screens wider than 16:9, shows more of the world instead of black bars at the sides." },
+    { "Video", "Frame Rate", "LAA_FRAME_RATE", { { "60 FPS", NULL }, { "30 FPS", "30" } }, 0,
+      "30 FPS draws half as many frames: cooler and longer battery life, but less smooth." },
+    { "Video", "Screen Filter", "LAA_SCREEN_FILTER", { { "Off", NULL }, { "Game Boy", "1" }, { "Grey", "2" } }, 0,
+      "Shows the game in four shades, like the original Game Boy's green screen or a grey one." },
+    { "Video", "Tilt-Shift Blur", "LAA_TILT_SHIFT", { { "On", NULL }, { "Off", "0" } }, 0,
+      "The game's soft blur at the top and bottom of the screen. Off shows everything sharp." NEXT_START },
     { "Video", "Show FPS Counter", "LAA_SHOW_FPS", { { "Off", NULL }, { "On", "1" } }, 0,
       "Show the frame rate in a corner of the screen." },
     { "Video", "FPS Counter Position", "LAA_FPS_CORNER",
@@ -95,6 +101,12 @@ const std::vector<Setting> kSettings = {
     { "Input", "Stick Dead Zone", "LAA_DEADZONE",
       { { "Small", "2000" }, { "Normal", NULL }, { "Large", "8000" } }, 1,
       "How far a stick must move before it counts. Larger stops drift." },
+    { "Input", "360 Movement", "LAA_MOVE_360", { { "Off", NULL }, { "On", "1" } }, 0,
+      "Link walks in the stick's exact direction, not only in 8 directions." },
+    { "Input", "Walk Speed", "LAA_WALK_SPEED", { { "Normal", NULL }, { "Faster", "1.25" }, { "Fastest", "1.5" } }, 0,
+      "How fast Link walks. The Pegasus Boots, swimming and jumps are unchanged." },
+    { "Input", "Rumble", "LAA_RUMBLE", { { "On", NULL }, { "Off", "0" } }, 0,
+      "Shake the controller when the game does." },
     { "Audio", "Master Volume", "LAA_VOLUME",
       { { "Off", "0" }, { "25%", "0.75" }, { "50%", "1.5" }, { "75%", "2.25" }, { "100%", "3" }, { "125%", "3.75" },
         { "150%", "4.5" }, { "200%", "6" } }, 4,
@@ -105,6 +117,8 @@ const std::vector<Setting> kSettings = {
         { "Dutch", "nl" }, { "Russian", "ru" }, { "Japanese", "ja" }, { "Korean", "ko" },
         { "Chinese (Simplified)", "zh-Hans" }, { "Chinese (Traditional)", "zh-Hant" } }, 0,
       "The language of the game's text." NEXT_START },
+    { "Interface", "Text Speed", "LAA_TEXT_SPEED", { { "Normal", NULL }, { "Fast", "1" }, { "Instant", "2" } }, 0,
+      "How fast message text appears. Questions and timed lines are unchanged." },
     { "Interface", "Check for Updates", "LAA_UPDATE_CHECK", { { "On", NULL }, { "Off", "0" } }, 0,
       "Check for updates on GitHub once the app starts." },
     { "Interface", "Skip Main Menu", "LAA_SKIP_MENU", { { "Off", NULL }, { "On", "1" } }, 0,
@@ -388,6 +402,14 @@ void note(const std::string &text, bool bad) {
 
 void mods_load();
 
+/* The start screen when the code mods / code cheats that are on aren't in the game code yet (after game_lib_find) */
+const char *code_changes_label() {
+    int mods = 0, cheats = 0;
+    mods_code_counts(&mods, &cheats);
+    return mods && cheats ? "Code mods and cheats aren't built in yet"
+         : cheats ? "Code cheats aren't built in yet" : "Code mods aren't built in yet";
+}
+
 void update_start_status() {
     char id[17] = "";
     std::string status, label, version;
@@ -407,7 +429,7 @@ void update_start_status() {
         version = std::string("Link's Awakening ") + v;
         if (lib == 0) status = "good", label = "Ready", game_ready = 1;
         else status = "pending", label = lib == 2 ? "Game code is from an older version"
-                                        : lib == 3 ? "Code mods aren't built in yet" : "Game code not built yet";
+                                        : lib == 3 ? code_changes_label() : "Game code not built yet";
         needs_build = lib != 0;
     }
     Rml::Element *e = start_doc->GetElementById("game-status");
@@ -447,6 +469,20 @@ bool fill_needs_build() {
     char id[17];
     return fill && window && SDL_GetWindowSizeInPixels(window, &w, &h) && h > 0 && (double)w / h > 16.0 / 9 * 1.01 &&
            game_lib_find(paths.exefs, paths.game_dir, paths.game_import, id) == 0 && !game_lib_found_wide();
+}
+
+/* A game option (Text Speed, 360 Movement: built into the game code) is on and the game code is from before it (no
+ * site for it): Build Game. var: its setting; other values than the first count as on. */
+bool option_needs_build(const char *var) {
+    int kind = strcmp(var, "LAA_TEXT_SPEED") == 0 ? 1 : strcmp(var, "LAA_MOVE_360") == 0 ? 2 : strcmp(var, "LAA_WALK_SPEED") == 0 ? 3 : 0;
+    if (!kind) return false;
+    const char *t = getenv(var);
+    bool on = false;
+    for (const Setting &st : kSettings)
+        if (strcmp(st.var, var) == 0) on = fixed[st.var] ? (t && (kind == 3 ? atof(t) > 0 && atof(t) != 1 : atoi(t) > 0)) : choice_of(st) > 0;
+    char id[17];
+    return on && game_lib_find(paths.exefs, paths.game_dir, paths.game_import, id) == 0 &&
+           !(kind == 1 ? game_lib_found_text() : kind == 2 ? game_lib_found_move() : game_lib_found_walk());
 }
 
 void build_settings();
@@ -730,6 +766,8 @@ void build_settings() {
                 "</value></row>";
         if (strcmp(s.var, "LAA_FILL_SCREEN") == 0 && showing == 1 && fill_needs_build())   /* (not over the running game) */
             rows += "<row id=\"fill-build-row\" class=\"sub\"><branch/><key>Build Game</key><value><icon class=\"build\"/></value></row>";
+        if (showing == 1 && option_needs_build(s.var))
+            rows += std::string("<row id=\"opt-build-") + s.var + "\" class=\"sub\"><branch/><key>Build Game</key><value><icon class=\"build\"/></value></row>";
         if (strcmp(s.var, "LAA_SWAP_FACE") == 0)         /* (Button Remapping: after Button Layout) */
             rows += std::string("<row id=\"remap-row\"><key>Button Remapping</key><value><span>") +
                     (remap_custom() ? "Custom" : "Default") + "</span><icon class=\"right\"/></value></row>";
@@ -1341,7 +1379,7 @@ std::string cheats_rows() {
     for (int i = 0; i < cheats_count(); i++) {
         Cheat *c = cheats_get(i);
         if (c->master) continue;                         /* (run for the others, not chosen) */
-        bool warn = c->bad || c->writes_code;
+        bool warn = c->bad || (c->writes_code && !c->code_cheat);
         rows += "<row id=\"cheat-" + std::to_string(i) + "\"" + lock + "><key>" + esc(c->name) + (warn ? " <icon class=\"warn\"/>" : "") +
                 "</key><value><icon class=\"left\"/><span>" + (c->on ? "On" : "Off") + "</span><icon class=\"right\"/></value></row>";
     }
@@ -1378,7 +1416,10 @@ void show_cheat_help(int i) {
     if (*c->desc) h += "<p>" + esc(c->desc) + "</p>";
     if (!c->builtin) h += "<p class=\"hint\">From " + esc(c->source) + ".</p>";
     if (c->bad) h += "<p class=\"bad\">This cheat has invalid codes.</p>";
-    else if (c->writes_code) h += "<p class=\"bad\">This cheat changes the game's code, which has not been implemented yet.</p>";
+    else if (c->code_cheat)
+        h += std::string("<p class=\"hint\">This cheat changes the game's code: Build Game builds it in while it is on. "
+                         "Turning it off takes effect when the game is restarted.</p>");
+    else if (c->writes_code) h += "<p class=\"bad\">This cheat changes the game's code in a way that can't be built in.</p>";
     if (fixed["LAA_CHEATS"]) h += "<p class=\"hint\">Set in env.txt (LAA_CHEATS): remove the line there to choose here.</p>";
     settings_doc->GetElementById("help")->SetInnerRML(h);
 }
@@ -1652,6 +1693,9 @@ void show_help(int row) {
     if (strcmp(s.var, "LAA_FILL_SCREEN") == 0 && fill_needs_build())
         h += std::string("<p class=\"hint\">Fill Screen needs Build Game") +
              (showing == 1 ? "." : " (in Settings on the start screen).") + "</p>";
+    if (option_needs_build(s.var))
+        h += std::string("<p class=\"hint\">") + s.name + " needs Build Game" +
+             (showing == 1 ? "." : " (in Settings on the start screen).") + "</p>";
     settings_doc->GetElementById("help")->SetInnerRML(h);
 }
 
@@ -1703,9 +1747,10 @@ public:
             if (e && e->GetId().rfind("mod-", 0) == 0) { show_mods_help(e->GetId()); return; }
             if (e && cheat_row_of(e) >= 0) { show_cheat_help(cheat_row_of(e)); return; }
             if (e && e->GetId().rfind("cheat-", 0) == 0) { show_cheats_help(e->GetId()); return; }
-            if (e && e->GetId() == "fill-build-row") {  /* (Fill Screen's help, which says why) */
+            if (e && (e->GetId() == "fill-build-row" || e->GetId().rfind("opt-build-", 0) == 0)) {  /* (its setting's help) */
+                std::string var = e->GetId() == "fill-build-row" ? "LAA_FILL_SCREEN" : e->GetId().substr(10);
                 for (size_t i = 0; i < kSettings.size(); i++)
-                    if (strcmp(kSettings[i].var, "LAA_FILL_SCREEN") == 0) show_help((int)i);
+                    if (var == kSettings[i].var) show_help((int)i);
                 return;
             }
             if (e && e->GetId() == "rebuild-row") {
@@ -1798,7 +1843,7 @@ public:
                 return;
             }
             if (id == "files-row") { choose_game_files(); return; }
-            if (id == "fill-build-row") { close_settings(); open_build(); return; }
+            if (id == "fill-build-row" || id.rfind("opt-build-", 0) == 0) { close_settings(); open_build(); return; }
             if (id == "rebuild-row") { close_settings(); open_build(); return; }
             if (id == "space-row") { free_up_space(); return; }
             if (id == "export-row") { start_export(); return; }

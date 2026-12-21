@@ -213,6 +213,66 @@ WIDE_FEATURE = "zlaa-features: wide-aspect"
 _WIDE = {}                                           # guest address -> float register (wide_sites)
 
 
+# Game options built into the game code (sites found by LASRecomp, tools/game_addresses; checked here against each
+# version's code, a site whose instruction differs (a mod changed it) is left alone), read through variables the
+# runtime sets (game_lib.c):
+# - Text Speed (recomp_text_speed: 1 Fast, 2 Instant, 0 the game's own): "rate" = a message pane's text step (str w8,
+#   [x0, #0x284], a float stored as the window opens): x3 for Fast; "snap" = its branch for text short of the page's
+#   end (b.lt): not taken for Instant (the pane shows the page's end at once).
+# - 360 Movement (recomp_move_360): "move" = the start (sub sp, sp, #0x40) of the function that turns Link's stick
+#   vector (s1 = x, s2 = y) into one of 8 directions, as a 32-bit angle (a full turn = 2^32, 0 = down): with it on,
+#   the stick's own angle is returned instead (recomp_stick_angle).
+# - Walk Speed (recomp_walk_speed: a factor, 0 = the game's own): "walk0" = loads (ldr x8, [x19|x20, #0x1948]) right
+#   after Link's walk and shield-walk states put their speed factor in s0 (1, or 1.15 with a Piece of Power): s0 is
+#   multiplied first; "anim8" / "anim0" = the walk animation's play rate in s8 / s0 (walk / shield walk), the same.
+#   The Pegasus Boots, swimming, ladders and jumps off ledges keep the game's speeds.
+_WALK = [(0xDCDEA4, 0xF94CA668, "walk0"), (0xDCFF24, 0xF94CA668, "walk0"), (0xDB80A8, 0xF94CA688, "walk0"),
+         (0xDB8EAC, 0xF94CA688, "walk0"), (0xDCE320, 0xF94AB668, "anim8"), (0xDB8168, 0xF94006C8, "anim0")]
+OPTION_SITES = {
+    "AE16F71E002AF8CB": [(0xF53CC0, 0xB9028408, "rate"), (0xF53568, 0x540002CB, "snap"),     # 1.0.0
+                         (0xDED9F0, 0xD10103FF, "move")] + _WALK,
+    "909E904AF78AC1B8": [(0xF53D90, 0xB9028408, "rate"), (0xF53638, 0x540002CB, "snap"),     # 1.0.1 (and 1.1.0)
+                         (0xDED9F0, 0xD10103FF, "move")] + _WALK,
+}
+_OPTION = {}                                         # guest address -> "rate" / "snap" / "move"
+
+
+def option_sites(img):
+    """Finds the game options' sites in img (after any code patches): the features they make ("text-speed" needs
+    both of its sites)"""
+    _OPTION.clear()
+    for m in img.modules:
+        found = {m.base + off: kind for off, word, kind in OPTION_SITES.get(m.build_id[:8].hex().upper(), [])
+                 if img.word(m.base + off) == word}
+        if sorted(k for k in found.values() if k in ("rate", "snap")) != ["rate", "snap"]:
+            found = {a: k for a, k in found.items() if k not in ("rate", "snap")}
+        if sum(k in ("walk0", "anim8", "anim0") for k in found.values()) != len(_WALK):   # (all of them, or none)
+            found = {a: k for a, k in found.items() if k not in ("walk0", "anim8", "anim0")}
+        _OPTION.update(found)
+    kinds = set(_OPTION.values())
+    return (["text-speed"] if "rate" in kinds else []) + (["move-360"] if "move" in kinds else []) + \
+        (["walk-speed"] if "walk0" in kinds else [])
+
+
+def option_site_c(kind, stmts):
+    """The C of an option's site: stmts (the instruction's own) with the option around them"""
+    ext = 'extern __attribute__((visibility("default")))'
+    if kind == "rate":                               # (Fast: a larger step stored)
+        return [f"{{ {ext} int recomp_text_speed; if (recomp_text_speed == 1) {{ "
+                "union { uint32_t u; float f; } v = { (uint32_t)c->x[8] }; v.f *= 3.0f; c->x[8] = v.u; } }"] + stmts
+    if kind == "snap":                               # (Instant: the branch not taken)
+        return [f"{{ {ext} int recomp_text_speed; if (recomp_text_speed != 2) {{"] + stmts + ["} }"]
+    if kind == "move":                               # (360 Movement: the stick's own angle, the function skipped)
+        return [f"{{ {ext} int recomp_move_360; {ext} uint32_t recomp_stick_angle(float, float); if (recomp_move_360) {{ "
+                "float x_, y_; memcpy(&x_, &c->V[1], 4); memcpy(&y_, &c->V[2], 4); "
+                "c->x[0] = recomp_stick_angle(x_, y_); return; } }"] + stmts
+    if kind in ("walk0", "anim8", "anim0"):          # (Walk Speed: the factor in s0 / s8 multiplied)
+        v = 8 if kind == "anim8" else 0
+        return [f"{{ {ext} float recomp_walk_speed; if (recomp_walk_speed > 0.0f) {{ float m_; memcpy(&m_, &c->V[{v}], 4); "
+                f"set_s(c, {v}, m_ * recomp_walk_speed); }} }}"] + stmts
+    return stmts
+
+
 def wide_sites(img):
     """Finds the Fill Screen sites in img (after any code patches): their number"""
     _WIDE.clear()
@@ -437,6 +497,8 @@ def translate_function(img, funcs, start, name, size, stats, comments=True):
             stats.unsupported_why[str(e)] += 1
             func_bad = True
             stmts = [f"recomp_unimplemented(c, {hx(pc)}, 0x{insn:08x}u); /* {e} */"]
+        if pc in _OPTION:                            # (Text Speed, 360 Movement: OPTION_SITES)
+            stmts = option_site_c(_OPTION[pc], stmts)
         if pc in _WIDE:                              # (Fill Screen: the screen's aspect, when ZLAA sets one)
             stmts.append("{ extern __attribute__((visibility(\"default\"))) float recomp_wide_aspect; "
                          f"if (recomp_wide_aspect > 0.0f) set_s(c, {_WIDE[pc]}, recomp_wide_aspect); }}")
@@ -907,6 +969,9 @@ def main():
     wide = wide_sites(img)
     if wide:
         print(f"Fill Screen: {wide} aspect sites", file=sys.stderr)
+    option_features = option_sites(img)
+    if option_features:
+        print(f"game options: {' '.join(option_features)} ({len(_OPTION)} sites)", file=sys.stderr)
     fs = discover(img)
     progress(0.08)
     funcs = fs.funcs
@@ -1062,8 +1127,10 @@ def main():
         if args.record and chunked:
             main_id = next((m.build_id[:8].hex().upper() for m in img.modules if m.name == "main"), "NOMAIN")
             table.append(RECORD_C.replace("@N@", str(len(funcs))).replace("@ID@", main_id))
-        if _WIDE:                                    # (what the runtime looks for: game_lib.c game_lib_has_wide)
-            table.append(f'__attribute__((visibility("default"))) const char recomp_game_features[] = "{WIDE_FEATURE}";\n')
+        features = (["wide-aspect"] if _WIDE else []) + option_features
+        if features:                                 # (what the runtime looks for: game_lib.c, "zlaa-features: ...")
+            table.append(f'__attribute__((visibility("default"))) const char recomp_game_features[] = '
+                         f'"zlaa-features: {" ".join(features)}";\n')
         if args.embed_image:
             table.append("\n".join(emit_image(img)) + "\n")
         if chunked:

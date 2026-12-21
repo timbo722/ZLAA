@@ -39,6 +39,27 @@ void input_press(uint64_t buttons) {
     pthread_mutex_unlock(&lock);
 }
 
+static float rumble[2];
+static uint32_t rumble_gen;
+
+void input_set_rumble(int side, float amplitude) {
+    if (side < 0 || side > 1) return;
+    if (!(amplitude > 0)) amplitude = 0;             /* (also NaN) */
+    if (amplitude > 1) amplitude = 1;
+    pthread_mutex_lock(&lock);
+    if (rumble[side] != amplitude) { rumble[side] = amplitude; rumble_gen++; }
+    pthread_mutex_unlock(&lock);
+}
+
+uint32_t input_get_rumble(float *left, float *right) {
+    pthread_mutex_lock(&lock);
+    *left = rumble[0];
+    *right = rumble[1];
+    uint32_t g = rumble_gen;
+    pthread_mutex_unlock(&lock);
+    return g;
+}
+
 #define MAX_SCRIPT 512
 enum { STICK_UP = 1, STICK_DOWN = 2, STICK_LEFT = 4, STICK_RIGHT = 8, RSTICK_UP = 16, RSTICK_DOWN = 32, RSTICK_LEFT = 64,
        RSTICK_RIGHT = 128 };

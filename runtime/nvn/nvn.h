@@ -349,6 +349,7 @@ typedef struct {
 
 void nvn_execute(uint64_t handle);  /* exec.c: run a finalized command list */
 void nvn_present(const Window *w, uint64_t texture);
+void nvn_set_catchup_limits(uint64_t cpu, uint64_t gpu);  /* exec.c: the engine's catch-up limits (30 FPS) */
 uint64_t nvn_frame_count(void);      /* frames presented so far */
 uint32_t nvn_depth_mode(void);
 int nvn_sync_tracing(void);          /* inside the LAA_TRACE_SYNC window */       /* nvnDeviceSetDepthMode: 0 near is -w (OpenGL), 1 near is 0 */

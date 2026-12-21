@@ -67,6 +67,9 @@ void mods_check(const char *exefs_dir);
 int mods_code(const char *exefs_dir, char **paths, int max, char key[9]);
 /* Whether the game code loaded has those code patches built in (game_lib.c), for mods_patch's log lines */
 void mods_code_built_in(int yes);
+int mods_code_is_built_in(void);
+/* The last mods_code's patch files: from mods, from code cheats (cheats.h) */
+void mods_code_counts(int *code_mods, int *code_cheats);
 
 #ifdef __cplusplus
 }

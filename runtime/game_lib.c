@@ -22,6 +22,7 @@
 #include "recomp_runtime.h"
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,8 +39,19 @@
 /* Fill Screen: the screen's aspect ratio for the game's 3D view (0: the game's own 16:9), read by the game library at
  * the sites recomp.py marks (WIDE_SITES); libraries that have them say "zlaa-features: wide-aspect" */
 RECOMP_EXPORT float recomp_wide_aspect;
-#define WIDE_FEATURE "zlaa-features: wide-aspect"
 static int loaded_wide;
+/* Game options at recomp.py's OPTION_SITES ("text-speed", "move-360" in the features): Text Speed (1 Fast, 2 Instant,
+ * 0 the game's own) and 360 Movement (the stick's own angle instead of 8 directions) */
+RECOMP_EXPORT int recomp_text_speed;
+RECOMP_EXPORT int recomp_move_360;
+RECOMP_EXPORT float recomp_walk_speed;               /* (Walk Speed: Link's walking speed x this; 0 = the game's own) */
+static int loaded_text, loaded_move, loaded_walk;
+
+/* The stick vector's angle as the game's direction function returns it: a full turn = 2^32, 0 = down, 2^30 = right */
+RECOMP_EXPORT uint32_t recomp_stick_angle(float x, float y) {
+    double turns = atan2(y, x) / (2 * 3.14159265358979323846) + 0.25;
+    return (uint32_t)(int64_t)llround(turns * 4294967296.0);
+}
 
 /* The game's functions by host address, to name them in backtraces */
 static struct { uintptr_t fn; uint64_t addr; } *by_host;
@@ -89,21 +101,26 @@ static int copy_file(const char *src, const char *dst, const struct stat *st) {
 
 /* Was the library built against this runtime's headers? Its id (game_abi.c) is a plain string in it, so the file is
  * searched rather than loaded; the answer is kept for the file as it is (size, time). */
-static int last_wide;                                /* (scan_lib: the last file has the Fill Screen sites) */
+static char last_features[256];                     /* (abi_matches: the last file's "zlaa-features: ..." line, or "") */
+static int last_wide;                                /* (... it has the Fill Screen sites) */
+static char found_features[256];                     /* (game_lib_find: the features of the library it found) */
 static int abi_matches(const char *path, const struct stat *st) {
     static char last_path[4200];
     static off_t last_size;
     static time_t last_time;
     static int last;
     if (strcmp(path, last_path) == 0 && st->st_size == last_size && st->st_mtime == last_time) return last;
-    int fd = open(path, O_RDONLY), found = 0, wide = 0;
+    int fd = open(path, O_RDONLY), found = 0, feat = 0;
     static char buf[1 << 20];
-    size_t n = strlen(RECOMP_ABI), nw = strlen(WIDE_FEATURE), keep = 0, most = n > nw ? n : nw;
+    char features[256] = "";
+    size_t n = strlen(RECOMP_ABI), keep = 0, most = n > sizeof features ? n : sizeof features;
     ssize_t r;
-    while (fd >= 0 && !(found && wide) && (r = read(fd, buf + keep, sizeof buf - keep)) > 0) {
+    while (fd >= 0 && !(found && feat) && (r = read(fd, buf + keep, sizeof buf - keep)) > 0) {
         size_t len = keep + (size_t)r;
         found = found || memmem(buf, len, RECOMP_ABI, n) != NULL;
-        wide = wide || memmem(buf, len, WIDE_FEATURE, nw) != NULL;
+        const char *f = feat ? NULL : memmem(buf, len, "zlaa-features: ", 15);
+        const char *end = f ? memchr(f, 0, len - (size_t)(f - buf)) : NULL;   /* (cut off: the next read has it whole) */
+        if (end && (size_t)(end - f) < sizeof features) { memcpy(features, f, (size_t)(end - f) + 1); feat = 1; }
         keep = len < most ? len : most - 1;          /* (an id split between two reads) */
         memmove(buf, buf + len - keep, keep);
     }
@@ -111,7 +128,8 @@ static int abi_matches(const char *path, const struct stat *st) {
     snprintf(last_path, sizeof last_path, "%s", path);
     last_size = st->st_size;
     last_time = st->st_mtime;
-    last_wide = wide;
+    snprintf(last_features, sizeof last_features, "%s", features);
+    last_wide = strstr(features, "wide-aspect") != NULL;
     return last = found;
 }
 
@@ -163,21 +181,27 @@ static int find_named(const char *exefs_dir, const char *lib_dir, const char *im
     int imp = find_import(exefs_dir, import_dir, name, path, sizeof path, &st);
     if (imp == 1) {                                  /* (an import that fits wins, as in game_lib_load) */
         abi_matches(path, &st);
-        if (wide) *wide = last_wide;
+        if (wide) *wide = last_wide, snprintf(found_features, sizeof found_features, "%s", last_features);
         return 0;
     }
     snprintf(path, sizeof path, "%s/%s", lib_dir, name);
     if (stat(path, &st) == 0) {
         int ok = abi_matches(path, &st);
-        if (wide) *wide = last_wide;
+        if (wide) *wide = last_wide, snprintf(found_features, sizeof found_features, "%s", last_features);
         return ok ? 0 : 2;
     }
     return imp == 2 ? 2 : 1;
 }
 
-static int found_wide;                               /* (game_lib_find: the library it found has the Fill Screen sites) */
+static int found_wide;                   /* (game_lib_find: the library it found has the Fill Screen sites) */
 int game_lib_found_wide(void) { return found_wide; }
 int game_lib_has_wide(void) { return loaded_wide; }
+int game_lib_found_text(void) { return strstr(found_features, "text-speed") != NULL; }
+int game_lib_has_text(void) { return loaded_text; }
+int game_lib_found_move(void) { return strstr(found_features, "move-360") != NULL; }
+int game_lib_has_move(void) { return loaded_move; }
+int game_lib_found_walk(void) { return strstr(found_features, "walk-speed") != NULL; }
+int game_lib_has_walk(void) { return loaded_walk; }
 
 int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]) {
     if (main_build_id(exefs_dir, id) != 0) return -1;
@@ -185,6 +209,7 @@ int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import
     lib_name(exefs_dir, id, 1, name, sizeof name);
     lib_name(exefs_dir, id, 0, plain, sizeof plain);
     found_wide = 0;
+    found_features[0] = 0;
     int r = find_named(exefs_dir, lib_dir, import_dir, name, &found_wide);
     if (r == 0 || strcmp(name, plain) == 0) return r;
     return find_named(exefs_dir, lib_dir, import_dir, plain, &found_wide) == 0 ? 3 : r;   /* (the plain one only: 3) */
@@ -239,6 +264,9 @@ int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import
     recomp_use_game(funcs, *nfuncs, mods, *nmods);
     const char *features = dlsym(h, "recomp_game_features");
     loaded_wide = features && strstr(features, "wide-aspect") != NULL;
+    loaded_text = features && strstr(features, "text-speed") != NULL;
+    loaded_move = features && strstr(features, "move-360") != NULL;
+    loaded_walk = features && strstr(features, "walk-speed") != NULL;
 
     by_host = malloc(*nfuncs * sizeof *by_host);
     if (by_host) {

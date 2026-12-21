@@ -347,7 +347,7 @@ static VkFramebuffer find_framebuffer(VkRenderPass compat, const VkImageView *vi
 static VkDescriptorSetLayout dc_set_layout;
 static VkPipelineLayout dc_layout;
 static VkSampler dc_sampler, dc_linear;
-static struct { VkFormat format; int blend; VkPipeline pipeline; } dc_pipelines[16];
+static struct { VkFormat format; int blend, filter; VkPipeline pipeline; } dc_pipelines[16];
 
 static VkShaderModule builtin_module(const uint32_t *code, size_t bytes) {
     VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = bytes, .pCode = code };
@@ -356,10 +356,12 @@ static VkShaderModule builtin_module(const uint32_t *code, size_t bytes) {
     return m;
 }
 
-/* The pipeline that copies into `format` (depth or color) */
-static VkPipeline copy_pipeline(VkFormat format, int blend) {
+/* The pipeline that copies into `format` (depth or color); filter (color): a screen filter (screen_filter.frag) */
+static VkPipeline copy_pipeline(VkFormat format, int blend, int filter) {
     for (int i = 0; i < 16; i++)
-        if (dc_pipelines[i].pipeline && dc_pipelines[i].format == format && dc_pipelines[i].blend == blend) return dc_pipelines[i].pipeline;
+        if (dc_pipelines[i].pipeline && dc_pipelines[i].format == format && dc_pipelines[i].blend == blend &&
+            dc_pipelines[i].filter == filter)
+            return dc_pipelines[i].pipeline;
     if (!dc_layout) {
         VkDescriptorSetLayoutBinding b = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
         VkDescriptorSetLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b };
@@ -377,11 +379,16 @@ static VkPipeline copy_pipeline(VkFormat format, int blend) {
     }
     int color = (render_aspects(format) & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
     VkShaderModule vs = builtin_module(spv_fullscreen_vert, sizeof spv_fullscreen_vert),
-                   fs = color ? builtin_module(spv_color_copy_frag, sizeof spv_color_copy_frag)
+                   fs = color && filter ? builtin_module(spv_screen_filter_frag, sizeof spv_screen_filter_frag)
+                      : color ? builtin_module(spv_color_copy_frag, sizeof spv_color_copy_frag)
                               : builtin_module(spv_depth_copy_frag, sizeof spv_depth_copy_frag);
+    uint32_t mode = (uint32_t)filter;
+    VkSpecializationMapEntry me = { 0, 0, 4 };
+    VkSpecializationInfo spec = { 1, &me, 4, &mode };
     VkPipelineShaderStageCreateInfo stages[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main" },
-        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main",
+          .pSpecializationInfo = color && filter ? &spec : NULL },
     };
     VkPipelineVertexInputStateCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
     VkPipelineInputAssemblyStateCreateInfo ia = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -421,7 +428,10 @@ static VkPipeline copy_pipeline(VkFormat format, int blend) {
     vkDestroyShaderModule(vk.device, vs, NULL);
     vkDestroyShaderModule(vk.device, fs, NULL);
     for (int i = 0; i < 16; i++)
-        if (!dc_pipelines[i].pipeline) { dc_pipelines[i].format = format; dc_pipelines[i].blend = blend; dc_pipelines[i].pipeline = p; break; }
+        if (!dc_pipelines[i].pipeline) {
+            dc_pipelines[i].format = format; dc_pipelines[i].blend = blend; dc_pipelines[i].filter = filter; dc_pipelines[i].pipeline = p;
+            break;
+        }
     return p;
 }
 
@@ -435,11 +445,28 @@ void render_draw_copy(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w,
                        (const VkOffset3D (*)[2])db, 1, linear, flip, blend);
 }
 
+static void draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h,
+                        const VkOffset3D (*sbs)[2], VkImageView dst_view, VkFormat dst_format, uint32_t dst_w,
+                        uint32_t dst_h, const VkOffset3D (*dbs)[2], int n, int linear, int flip, int blend, int filter);
+
 void render_draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h,
                         const VkOffset3D (*sbs)[2], VkImageView dst_view, VkFormat dst_format, uint32_t dst_w,
                         uint32_t dst_h, const VkOffset3D (*dbs)[2], int n, int linear, int flip, int blend) {
+    draw_copies(cmd, src_view, src_w, src_h, sbs, dst_view, dst_format, dst_w, dst_h, dbs, n, linear, flip, blend, 0);
+}
+
+void render_draw_copy_filtered(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h, const VkOffset3D sb[2],
+                               VkImageView dst_view, VkFormat dst_format, uint32_t dst_w, uint32_t dst_h, const VkOffset3D db[2],
+                               int linear, int filter) {
+    draw_copies(cmd, src_view, src_w, src_h, (const VkOffset3D (*)[2])sb, dst_view, dst_format, dst_w, dst_h,
+                (const VkOffset3D (*)[2])db, 1, linear, 0, 0, filter);
+}
+
+static void draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h,
+                        const VkOffset3D (*sbs)[2], VkImageView dst_view, VkFormat dst_format, uint32_t dst_w,
+                        uint32_t dst_h, const VkOffset3D (*dbs)[2], int n, int linear, int flip, int blend, int filter) {
     const VkOffset3D *sb = sbs[0], *db = dbs[0];
-    VkPipeline pipeline = copy_pipeline(dst_format, blend);
+    VkPipeline pipeline = copy_pipeline(dst_format, blend, filter);
     VkDescriptorSet set = new_set(dc_set_layout);
     VkDescriptorImageInfo ii = { linear ? dc_linear : dc_sampler, src_view, VK_IMAGE_LAYOUT_GENERAL };
     VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0,

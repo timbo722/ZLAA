@@ -13,6 +13,7 @@
 #include "nvn/nvn.h"
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -132,7 +133,22 @@ static void applet_resource_dispatch(ServiceObject *self, IpcCall *call) {
 }
 static const ServiceType applet_resource_type = { "hid:IAppletResource", applet_resource_dispatch, NULL };
 
-/* ---- vibration: accepted and ignored for now ---- */
+/* ---- vibration: the game's values go to input.c (the host drives the gamepad's motors) ----
+ * A VibrationDeviceHandle is {u8 style, u8 npad id, u8 device index (0 left, 1 right), u8 -}; a VibrationValue is
+ * {f32 amplitude low, frequency low, amplitude high, frequency high} (a Pro Controller has one actuator per side,
+ * each with a low and a high band). switchbrew.org/wiki/HID_services#VibrationDeviceHandle */
+static int trace_rumble = -1;
+
+static void vibration_send(uint32_t handle, const float v[4]) {
+    uint32_t npad = handle >> 8 & 0xff, side = handle >> 16 & 0xff;
+    if (npad != 0 && npad != 0x20) return;           /* (player 1 or handheld: our one controller) */
+    float a = v[0] > v[2] ? v[0] : v[2];
+    if (trace_rumble < 0) trace_rumble = getenv("LAA_TRACE_RUMBLE") != NULL;
+    if (trace_rumble) fprintf(stderr, "hid: vibration %08x side %u: low %.2f@%.0f high %.2f@%.0f (frame %llu)\n", handle, side,
+                              v[0], v[1], v[2], v[3], (unsigned long long)nvn_frame_count());
+    input_set_rumble((int)side, a);
+}
+
 static void vibration_list_dispatch(ServiceObject *self, IpcCall *call) {
     switch (call->cmd) {
     case 0:                                       /* InitializeVibrationDevice */
@@ -166,7 +182,6 @@ static void hid_dispatch(ServiceObject *self, IpcCall *call) {
     case 122: case 123: case 124:                 /* SetNpadJoyAssignmentMode Single/Dual */
     case 125:                                     /* MergeSingleJoyAsDualJoy */
     case 128:                                     /* SetNpadHandheldActivationMode */
-    case 201: case 206:                           /* SendVibrationValue(s) */
     case 1000:                                    /* SetNpadCommunicationMode */
         break;
     case 100:                                     /* SetSupportedNpadStyleSet(styles) */
@@ -210,10 +225,30 @@ static void hid_dispatch(ServiceObject *self, IpcCall *call) {
     case 121:                                     /* GetNpadJoyHoldType -> u64 */
         ipc_out64(call, joy_hold_type);
         break;
-    case 200:                                     /* GetVibrationDeviceInfo -> type, position */
-        ipc_out32(call, 0);
-        ipc_out32(call, 0);
+    case 200: {                                   /* GetVibrationDeviceInfo(handle) -> type, position */
+        uint32_t side = ipc_in32(call, 0) >> 16 & 0xff;
+        ipc_out32(call, 1);                           /* linear resonant actuator (as a Pro Controller's) */
+        ipc_out32(call, side == 0 ? 1 : 2);           /* left, right */
         break;
+    }
+    case 201: {                                   /* SendVibrationValue(handle, value, aruid) */
+        float v[4];
+        for (int i = 0; i < 4; i++) { uint32_t w = ipc_in32(call, 4 + 4 * i); memcpy(&v[i], &w, 4); }
+        vibration_send(ipc_in32(call, 0), v);
+        break;
+    }
+    case 206: {                                   /* SendVibrationValues(aruid, handles[], values[]) */
+        IpcBuffer hb = ipc_in_buffer(call, 0), vb = ipc_in_buffer(call, 1);
+        const uint8_t *h = ipc_guest_ptr(hb.addr, hb.size), *vp = ipc_guest_ptr(vb.addr, vb.size);
+        for (uint64_t i = 0; h && vp && i < hb.size / 4 && i < vb.size / 16; i++) {
+            uint32_t handle;
+            float v[4];
+            memcpy(&handle, h + 4 * i, 4);
+            memcpy(v, vp + 16 * i, 16);
+            vibration_send(handle, v);
+        }
+        break;
+    }
     case 203:                                     /* CreateActiveVibrationDeviceList */
         ipc_out_object(call, ipc_new_object(&vibration_list_type, NULL));
         break;

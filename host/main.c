@@ -212,6 +212,7 @@ static bool SDLCALL lifecycle(void *userdata, SDL_Event *e) {
             pause_on_return = 1;
         }
         kernel_set_suspended(SUSPEND_BACKGROUND, 1);
+        if (pad) SDL_RumbleGamepad(pad, 0, 0, 0);
         touch_release();
         render_background(1);
     } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
@@ -236,6 +237,9 @@ static void open_pad(void) {
     if (ids && n > 0) pad = SDL_OpenGamepad(ids[0]);
     SDL_free(ids);
     if (pad) map_face_buttons(pad);
+    if (pad && getenv("LAA_RUMBLE_TEST"))            /* (a test: half a second of rumble when the controller opens) */
+        printf("input: rumble test on %s: %s\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "the controller",
+               SDL_RumbleGamepad(pad, 0xC000, 0xC000, 500) ? "ok" : SDL_GetError());
 }
 
 /* Presses as events, so a quick tap isn't lost between two samples (input_press) */
@@ -333,8 +337,21 @@ static void menu_event(const SDL_Event *e) {
 
 /* The player changed a setting: as environment variables now, read again where they can change live
  * (the controller's button layout here, the FPS counter, the volume, the stick dead zone) */
+/* Game options read by the game library's sites (recomp.py OPTION_SITES): Text Speed (LAA_TEXT_SPEED: 1 Fast,
+ * 2 Instant), 360 Movement (LAA_MOVE_360=1), Walk Speed (LAA_WALK_SPEED=factor) */
+static void apply_game_options(void) {
+    const char *t = getenv("LAA_TEXT_SPEED"), *m = getenv("LAA_MOVE_360");
+    int v = t ? atoi(t) : 0;
+    recomp_text_speed = v == 1 || v == 2 ? v : 0;
+    recomp_move_360 = m && atoi(m) == 1;
+    const char *w = getenv("LAA_WALK_SPEED");       /* (LAA_WALK_SPEED=1.25 / 1.5: Walk Speed) */
+    double k = w ? atof(w) : 0;
+    recomp_walk_speed = k > 0.5 && k <= 3 && k != 1 ? (float)k : 0;
+}
+
 static void settings_changed(void) {
     ui_apply_settings();
+    apply_game_options();
     touch_release();                                 /* (and LAA_TOUCH read again) */
     if (pad) map_face_buttons(pad);
     kernel_settings_gen++;
@@ -361,8 +378,39 @@ static int menu_wanted(void) {
 }
 #endif
 
+/* Rumble: the game's vibration (input_get_rumble) on the gamepad's motors, left side = the low-frequency
+ * (heavy) motor, right = the high-frequency one. A value holds until the game sends another, so it is
+ * renewed while it lasts; on = 0 (menu open, Rumble Off) stops them. */
+static void rumble_update(int on) {
+    static uint32_t seen;
+    static uint64_t sent_ms;
+    static int running;
+    static int enabled = 1, gen = -1;
+    if (gen != kernel_settings_gen) {
+        gen = kernel_settings_gen;
+        const char *r = getenv("LAA_RUMBLE");
+        enabled = !(r && strcmp(r, "0") == 0);
+    }
+    float l = 0, r = 0;
+    uint32_t g = input_get_rumble(&l, &r);
+    if (!on || !enabled || !pad) l = r = 0;
+    uint64_t now = SDL_GetTicks();
+    int active = l > 0 || r > 0;
+    if (!active && !running) { seen = g; return; }
+    if (g == seen && active == running && (!active || now - sent_ms < 150)) return;
+    if (pad && !SDL_RumbleGamepad(pad, (Uint16)(l * 65535), (Uint16)(r * 65535), active ? 400 : 0)) {
+        static int said;
+        if (!said++) printf("input: %s can't rumble (%s)\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "the controller", SDL_GetError());
+    } else if (pad && active && getenv("LAA_TRACE_RUMBLE"))
+        printf("input: rumble %.2f %.2f\n", l, r);
+    seen = g;
+    sent_ms = now;
+    running = active;
+}
+
 static void read_input(void) {
     open_pad();
+    rumble_update(1);
     const bool *k = SDL_GetKeyboardState(NULL);
     InputState s = { 0 };
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) if (k[keys[i].key]) s.buttons |= keys[i].bit;
@@ -849,6 +897,73 @@ static void fatal_message(const char *text) {
 }
 #endif
 
+/* Tilt-Shift Blur off (LAA_TILT_SHIFT=0): the post-process looks its blur's shader parameters up by the name
+ * "PFXTiltShiftParam" in main's .rodata, once at boot; under another name its shader gets none and draws no blur (as
+ * the community "blur removal" patches do). Changed before the game starts: the next start after the setting. */
+static void tilt_shift(const GameImage *img) {
+    const char *v = getenv("LAA_TILT_SHIFT");
+    if (!(v && *v && atoi(v) == 0)) return;
+    static const char name[] = "PFXTiltShiftParam";              /* (with its 0) */
+    uint8_t *at = NULL;
+    int found = 0;
+    for (int k = 0; k < img->count; k++) {
+        const GameModule *m = &img->mods[k];
+        if (strcmp(m->name, "main") != 0) continue;
+        uint8_t *ro = guest_mem + m->base + m->ro_off;
+        for (uint64_t o = 0; o + sizeof name <= m->ro_size; o++)
+            if (ro[o] == 'P' && memcmp(ro + o, name, sizeof name) == 0) { at = ro + o; found++; }
+    }
+    if (found != 1) { printf("game: the tilt-shift blur's name isn't where it was expected (%d found): blur left on\n", found); return; }
+    *at = 'X';
+    printf("game: tilt-shift blur off\n");
+}
+
+/* 30 FPS (exec.c): the engine runs one update per vsync and catches a missed one up with an extra update, but it
+ * forgives a missed vsync when the frame's CPU time was under 13.33 ms and its GPU time under 14.17 ms (64-bit ns that
+ * guarded initializers store: "mov w, #0x7354; movk w, #0xcb, lsl #16" and "#0x2a8a; #0xd8", then "str x, [x8, #off]"
+ * after an adrp). At 30 fps those cheap frames would lose an update (the game at 75% speed): exec.c sets both to 0. */
+static uint64_t adrp_page(uint64_t pc, uint32_t w, int n) {
+    if ((w & 0x9F00001F) != (0x90000000u | (uint32_t)n)) return 0;
+    int64_t imm = (int64_t)(((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2));
+    if (imm & (1 << 20)) imm -= 1 << 21;
+    return (pc & ~0xFFFull) + (uint64_t)(imm << 12);
+}
+
+static uint64_t find_store64(const GameModule *m, uint32_t lo16, uint32_t hi16) {
+    uint64_t lo = m->base + m->text_off, hi = lo + m->text_size;
+    for (uint64_t a = lo + 4; a + 16 <= hi; a += 4) {
+        uint32_t movk = g_ld32(a);
+        if ((movk & 0xFFFFFFE0) != (0x72A00000u | (hi16 << 5))) continue;
+        int t = (int)(movk & 31);
+        if (g_ld32(a - 4) != (0x52800000u | (lo16 << 5) | (uint32_t)t)) continue;
+        for (uint64_t q = a + 4; q <= a + 12; q += 4) {
+            uint32_t str = g_ld32(q);
+            if ((str & 0xFFC0001F) != (0xF9000000u | (uint32_t)t)) continue;
+            int n = (int)((str >> 5) & 31);
+            uint64_t off = ((str >> 10) & 0xFFF) * 8;
+            for (uint64_t p = a - 8; p >= a - 24 && p >= lo; p -= 4) {
+                uint64_t page = adrp_page(p, g_ld32(p), n);
+                if (page) return page + off;
+            }
+        }
+    }
+    return 0;
+}
+
+static void find_catchup_limits(const GameImage *img) {
+    for (int k = 0; k < img->count; k++) {
+        const GameModule *m = &img->mods[k];
+        if (strcmp(m->name, "main") != 0) continue;
+        uint64_t cpu = find_store64(m, 0x7354, 0xcb), gpu = find_store64(m, 0x2a8a, 0xd8);
+        if (cpu && gpu) {
+            nvn_set_catchup_limits(cpu, gpu);
+            const char *r = getenv("LAA_FRAME_RATE");
+            if (r && atoi(r) == 30) printf("game: 30 FPS (frame catch-up limits at %#llx, %#llx)\n", (unsigned long long)cpu, (unsigned long long)gpu);
+        }
+        else printf("game: the frame catch-up limits weren't found: 30 FPS will run the game slower\n");
+    }
+}
+
 /* Fill Screen, on a screen wider than 16:9 (most phones: 19.5:9 to 20:9): the game's 3D view drawn as wide as the
  * screen (the game library's aspect sites read recomp_wide_aspect), its HUD laid out in a 16:9 part in the middle (the
  * HUD's horizontal scale, 2/1280 in main's .rodata, made 2/(720 x aspect)), and the picture stretched over the
@@ -1029,6 +1144,7 @@ int main(int argc, char **argv) {
     cheats_load(exefs, NULL, 0);
 #endif
     if (game_lib_load(exefs, game_dir, getenv("LAA_GAME_IMPORT")) != 0) return 1;
+    cheats_set_code_built_in(mods_code_is_built_in() == 1);   /* (the code cheats that are on: in this game code?) */
 
     GameImage img;
     if (nso_load_exefs(exefs, LOAD_BASE, &img) != 0) return 1;
@@ -1045,6 +1161,12 @@ int main(int argc, char **argv) {
     /* the player's mods (mods.h): data patches into the loaded modules, romfs folders over the game's */
     mods_patch(&img);
     fill_screen(window, &img);
+    tilt_shift(&img);
+    find_catchup_limits(&img);
+    apply_game_options();
+    if (recomp_text_speed && !game_lib_has_text()) printf("game: Text Speed needs Build Game (this game code has no text sites)\n");
+    if (recomp_move_360 && !game_lib_has_move()) printf("game: 360 Movement needs Build Game (this game code has no site for it)\n");
+    if (recomp_walk_speed > 0 && !game_lib_has_walk()) printf("game: Walk Speed needs Build Game (this game code has no sites for it)\n");
     {
         const char *roots[65];
         char merged[4200];
@@ -1104,6 +1226,7 @@ int main(int argc, char **argv) {
         if (menu && pause_on_return && !ui_open()) pause_game();
         pause_on_return = 0;
         if (menu && ui_open()) {
+            rumble_update(0);
             int r = ui_frame();
             if (r == UI_QUIT) { fflush(NULL); _exit(0); }
             if (r == UI_RESTART) restart_app();

@@ -25,4 +25,9 @@ void input_set(const InputState *s);
 void input_press(uint64_t buttons);
 InputState input_get(void);          /* what the game should see now */
 
+/* Rumble: the game's vibration values (hid.c) for the controller's left (0) and right (1) side, 0..1;
+ * the host reads them back (gen changes with every new value) and drives the gamepad's motors. */
+void input_set_rumble(int side, float amplitude);
+uint32_t input_get_rumble(float *left, float *right);
+
 #endif

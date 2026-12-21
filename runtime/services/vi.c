@@ -45,6 +45,28 @@ static KEvent *vsync_event, *buffer_event;
 
 /* ---- vsync: a host thread signals the event 60 times a second (LAA_VSYNC_HZ=n: n times: the game's own pace at
  * other rates, a 120 fps test) ---- */
+static pthread_mutex_t count_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t count_cond = PTHREAD_COND_INITIALIZER;
+static uint64_t vsync_count;                         /* (vsyncs signalled so far: vi_wait_vsyncs) */
+
+uint64_t vi_vsync_count(void) {
+    pthread_mutex_lock(&count_lock);
+    uint64_t n = vsync_count;
+    pthread_mutex_unlock(&count_lock);
+    return n;
+}
+
+void vi_wait_vsync_count(uint64_t target) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);           /* (the condition variable's clock) */
+    until.tv_nsec += 100000000;                      /* (at most 100 ms: the app in the background stops vsyncs) */
+    if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&count_lock);
+    while (vsync_count < target && vsync_event)
+        if (pthread_cond_timedwait(&count_cond, &count_lock, &until) != 0) break;
+    pthread_mutex_unlock(&count_lock);
+}
+
 static void *vsync_thread(void *arg) {
     (void)arg;
     struct timespec next;
@@ -57,6 +79,10 @@ static void *vsync_thread(void *arg) {
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
         if (kernel_wait_resumed()) clock_gettime(CLOCK_MONOTONIC, &next);   /* (the app was in the background) */
         kevent_signal(vsync_event);
+        pthread_mutex_lock(&count_lock);             /* (after the signal: a waiter that returns finds the event set) */
+        vsync_count++;
+        pthread_cond_broadcast(&count_cond);
+        pthread_mutex_unlock(&count_lock);
         if (nvn_sync_tracing()) fprintf(stderr, "sync: %.2f vsync\n", next.tv_sec * 1e3 + next.tv_nsec / 1e6);
     }
     return NULL;
