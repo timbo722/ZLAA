@@ -2,8 +2,8 @@
  * device.c - NVNdevice, NVNqueue, NVNsync, NVNevent and their builders.
  *
  * Builders are plain "fill in the fields, then Initialize" structs. For the queue nothing really
- * happens: submitting a command list runs it right away (exec.c), so every fence is signalled
- * as soon as it is submitted.
+ * happens: sending it a command list carries it out right away (exec.c), so everything the game
+ * waits on counts as done as soon as it is sent.
  */
 #include "nvn.h"
 #include <stdio.h>
@@ -18,7 +18,7 @@ static const int32_t device_info[] = {
     [2] = 14,                                    /* uniform buffer bindings per stage */
     [3] = 65536,                                 /* max uniform buffer size */
     [4] = 256,                                   /* uniform buffer alignment */
-    [5] = 8, [6] = 16, [7] = 4, [8] = 16,        /* color buffers, vertex buffers, tf buffers, vertex attribs */
+    [5] = 8, [6] = 16, [7] = 4, [8] = 16,        /* colour targets, vertex buffers, transform feedback buffers, vertex inputs */
     [9] = 32, [10] = 16, [11] = 4, [12] = 4,     /* textures/stage, storage buffers/stage, ... */
     [13] = 4, [14] = 16, [15] = 32, [16] = 32,   /* storage buffer / transform feedback / counter alignment */
     [17] = 256, [18] = 256,                      /* reserved texture / sampler descriptors */
@@ -65,12 +65,12 @@ static uint64_t now_ns(void) {
 uint64_t nvn_gpu_ticks(void) { return (uint64_t)((unsigned __int128)now_ns() * 384 / 625); }
 
 static void nvnDeviceGetCurrentTimestampInNanoseconds(CPU *c) { RET(now_ns()); }
-/* (device, const NVNcounterData *): {u64 counter, u64 timestamp} */
+/* (device, const NVNcounterData *): {64-bit counter, 64-bit time} */
 static void nvnDeviceGetTimestampInNanoseconds(CPU *c) {
     RET((uint64_t)((unsigned __int128)g_ld64(ARG(1) + 8) * 625 / 384));
 }
 
-/* Handles as the hardware wants them: texture descriptor index | sampler index << 20 */
+/* Handles as the GPU wants them: texture number | sampler (filtering settings) number << 20 */
 static void nvnDeviceGetTextureHandle(CPU *c)         { RET((ARG(1) & 0xFFFFF) | (ARG(2) & 0xFFF) << 20); }
 static void nvnDeviceGetTexelFetchHandle(CPU *c)      { RET(ARG(1) & 0xFFFFF); }
 static void nvnDeviceGetImageHandle(CPU *c)           { RET(ARG(1) & 0xFFFFF); }
@@ -82,7 +82,7 @@ static void nvnDeviceSetWindowOriginMode(CPU *c) {
     fprintf(stderr, "nvn: window origin mode %u (0 lower left, 1 upper left)\n", window_origin_mode);
 }
 static void nvnDeviceGetWindowOriginMode(CPU *c) { RET(window_origin_mode); }
-/* 0: clip-space z runs -w..w (NEAR_IS_MINUS_W, OpenGL's); 1: 0..w (NEAR_IS_ZERO, like Vulkan) */
+/* 0: depth runs -w..w before division (NEAR_IS_MINUS_W, OpenGL's way); 1: 0..w (NEAR_IS_ZERO, Vulkan's) */
 static void nvnDeviceSetDepthMode(CPU *c) {
     depth_mode = (uint32_t)ARG(1);
     fprintf(stderr, "nvn: depth mode %u (0 near is -w, 1 near is 0)\n", depth_mode);
@@ -141,7 +141,7 @@ static void nvnQueueWaitSync(CPU *c)  { RET(1); }   /* (one GPU queue: its work 
 static void nvnSyncWait(CPU *c) { RET(nvn_sync_wait(gptr(ARG(0)), ARG(1)) == 0 ? 0 : 2); }
 static void nvnQueueFinish(CPU *c) { (void)c; nvn_queue_finish(); }
 
-/* ---- event: a u32 in a memory pool ---- */
+/* ---- event: a 32-bit number in a memory pool ---- */
 
 static void nvnEventBuilderSetDefaults(CPU *c) { *(EventBuilder *)gptr(ARG(0)) = (EventBuilder){ 0 }; }
 static void nvnEventBuilderSetStorage(CPU *c)  { *(EventBuilder *)gptr(ARG(0)) = (EventBuilder){ ARG(1), ARG(2) }; }

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Language codes are the language's name, as up to 8 ASCII bytes in a u64. The index in
+/* A language code is its name, up to 8 letters stored in one 64-bit number. The position in
  * this list is the Switch's language number (0 = Japanese, 1 = American English...). */
 static const char *const languages[] = {
     "ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl", "pt", "ru", "zh-TW",
@@ -69,10 +69,10 @@ static void set_dispatch(ServiceObject *self, IpcCall *call) {
     case 4:                     /* GetRegionCode -> s32 */
         ipc_out32(call, REGION_USA);
         break;
-    case 5:                     /* GetAvailableLanguageCodes2 -> count, codes in B buffer */
+    case 5:                     /* GetAvailableLanguageCodes2: the count, and the codes into the game's buffer */
         list_languages(call, N_LANGUAGES);
         break;
-    case 6:                     /* GetAvailableLanguageCodeCount2 -> s32 */
+    case 6:                     /* GetAvailableLanguageCodeCount2: how many there are */
         ipc_out32(call, N_LANGUAGES);
         break;
     case 8:                     /* GetQuestFlag -> bool: not a store demo unit */
@@ -94,8 +94,8 @@ static void set_sys_dispatch(ServiceObject *self, IpcCall *call) {
         uint8_t *p = ipc_guest_ptr(b.addr, 0x100);
         if (!p || b.size < 0x100) break;
         memset(p, 0, 0x100);
-        p[0] = 8; p[1] = 1; p[2] = 0;          /* 8.1.0: the firmware of the game's era */
-        p[4] = 8; p[5] = 1;                    /* revision major/minor */
+        p[0] = 8; p[1] = 1; p[2] = 0;          /* 8.1.0: the Switch system version from when the game came out */
+        p[4] = 8; p[5] = 1;                    /* the version's smaller numbers */
         strcpy((char *)p + 0x08, "NX");
         strcpy((char *)p + 0x28, "8.1.0");
         strcpy((char *)p + 0x68, "8.1.0");

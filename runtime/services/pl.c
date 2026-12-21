@@ -1,20 +1,20 @@
 /*
- * pl.c - "pl:u", the shared system fonts. The game draws its text with them.
+ * pl.c - "pl:u", the Switch's system fonts. The game draws its text with them.
  *
  * The Switch's system fonts are Nintendo's and are not part of the game, so this project
  * never ships them. The font for each of the 6 slots comes from, in order:
- *   1. the player's own dump of that system font, in $LAA_FONT_DIR or
+ *   1. the player's own copy of that system font, in $LAA_FONT_DIR or
  *      ~/.local/share/ZLAA/fonts (the .bfttf files from the console's system data)
  *   2. for the slot the game's language needs (Chinese, Korean; Japanese: the standard slot), a
  *      free Noto Sans font that comes with ZLAA ($LAA_RES_DIR/fonts, tools/make_cjk_fonts.py):
- *      the host fonts below have no CJK characters (the text would be white squares)
- *   3. a font already installed on the host: $LAA_HOST_FONT, or DejaVu Sans on Linux, or
- *      Noto Serif on Android. It must have U+25A1 (white square): the game puts that glyph
- *      in its cache at startup and crashes if the font lacks it. Roboto doesn't have it.
+ *      the device's fonts below have no Chinese, Japanese or Korean (the text would be white squares)
+ *   3. a font already on the device: $LAA_HOST_FONT, or DejaVu Sans on Linux, or Noto Serif on
+ *      Android. It must have U+25A1 (white square): the game draws that character ahead at
+ *      start-up and crashes if the font lacks it. Roboto doesn't have it.
  *
- * In shared memory each font is an 8-byte header (magic, size XOR key) then the TrueType
- * data. A .bfttf file is an 8-byte header (magic, size) then the TrueType data, every 32-bit
- * word read big-endian and XOR'd with a key; we decode it. switchbrew.org/wiki/Shared_Database_services
+ * In the shared memory each font is an 8-byte header (a marker, the size scrambled with a key)
+ * then the TrueType font. A .bfttf file is an 8-byte header (marker, size) then the font, every
+ * 32-bit word scrambled (read big-endian and XOR'd with a key); we unscramble it. switchbrew.org/wiki/Shared_Database_services
  * (optional: this project has no tool that extracts them, and never asks for keys)
  */
 #include "services.h"
@@ -40,7 +40,7 @@ static const char *const bfttf_names[FONT_TYPES] = {
     "nintendo_udsg-r_ko_003.bfttf", "nintendo_ext_003.bfttf",
 };
 static const char *host_fonts[] = {
-    NULL,                                        /* $LAA_HOST_FONT */
+    NULL,                                        /* $LAA_HOST_FONT: a font file on the device */
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/system/fonts/NotoSerif-Regular.ttf",       /* Android: the only Latin font there with U+25A1 */
 };
@@ -84,7 +84,7 @@ static uint8_t *read_all(const char *path, size_t *len) {
     return buf;
 }
 
-/* .bfttf -> TrueType, in place. Returns the TrueType size, or 0 if it isn't a .bfttf. */
+/* .bfttf -> plain TrueType font, in place. Returns the font's size, or 0 if it isn't a .bfttf. */
 static size_t decode_bfttf(uint8_t *buf, size_t len) {
     uint32_t w0, w1;
     if (len < 8) return 0;
@@ -117,7 +117,7 @@ static void load_fonts(void) {
     host_fonts[0] = getenv("LAA_HOST_FONT");
 
     uint32_t at = 0;
-    int fallback_type = -1;                      /* slot already holding the host font */
+    int fallback_type = -1;                      /* a slot already holding the device's font */
     for (int t = 0; t < FONT_TYPES; t++) {
         char path[4096];
         size_t len = 0, size = 0;
@@ -142,7 +142,7 @@ static void load_fonts(void) {
         if (!size) {
             free(buf);
             buf = NULL;
-            if (fallback_type >= 0) {            /* same host font for every missing slot */
+            if (fallback_type >= 0) {            /* the same device font for every missing slot */
                 font_offset[t] = font_offset[fallback_type];
                 font_size[t] = font_size[fallback_type];
                 continue;

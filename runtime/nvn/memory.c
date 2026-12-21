@@ -2,8 +2,8 @@
  * memory.c - NVNmemoryPool and NVNbuffer.
  *
  * A memory pool is a block of the game's own memory that the GPU may use. A buffer is a range
- * inside a pool. Because GPU addresses are guest addresses here, "mapping" a pool or buffer
- * just returns where it already is.
+ * inside a pool. Here the GPU uses the same addresses as the game, so "mapping" a pool or buffer
+ * (asking where the CPU can reach it) just returns where it already is.
  */
 #include "nvn.h"
 #include <pthread.h>
@@ -13,12 +13,12 @@
 
 static uint64_t next_debug_id = 1;
 
-/* Every live memory pool, so the renderer can find which pool a GPU address belongs to: sorted by address, searched
- * by halves without a lock (the renderer asks for every uniform buffer of every draw: the lock and a walk through
- * ~110 pools were ~1.2% of the main thread). A pool made or finalized (rare) publishes a new copy of the list; old
- * copies are freed RETIRED changes later, long after any search in them has ended. */
+/* Every memory pool in use, so the renderer can find which pool an address belongs to: sorted by address, searched
+ * by halving (binary search) without a lock (the renderer asks for every block of shader constants of every draw:
+ * taking a lock and walking ~110 pools cost ~1.2% of the main thread). When a pool is made or freed (rare), a new copy
+ * of the list replaces the old one; old copies are freed RETIRED changes later, long after any search in them ended. */
 typedef struct { int n; struct { uint64_t storage, size; } e[]; } PoolList;
-static PoolList *pool_list;                          /* (read with an acquire load; written under pools_lock) */
+static PoolList *pool_list;                          /* (read with an atomic load; changed only while holding pools_lock) */
 static pthread_mutex_t pools_lock = PTHREAD_MUTEX_INITIALIZER;
 #define RETIRED 16
 static PoolList *retired[RETIRED];
@@ -33,7 +33,7 @@ static int pool_index(const PoolList *l, uint64_t storage) {   /* the first pool
     return lo;
 }
 
-/* (pools_lock held) a copy of the list with `storage` added (add) or removed */
+/* (with pools_lock held) a copy of the list with `storage` added (add) or removed */
 static void pool_publish(uint64_t storage, uint64_t size, int add) {
     PoolList *old = pool_list;
     int n = old ? old->n : 0, i = pool_index(old, storage);
@@ -88,7 +88,7 @@ int nvn_pool_find(uint64_t address, uint64_t *storage, uint64_t *size) {
 static void nvnMemoryPoolBuilderSetDevice(CPU *c)   { MPB->device = ARG(1); }
 static void nvnMemoryPoolBuilderSetDefaults(CPU *c) {
     uint64_t device = MPB->device;
-    /* default flags: CPU_UNCACHED | GPU_CACHED */
+    /* the usual flags: the CPU doesn't cache it, the GPU does */
     *MPB = (MemoryPoolBuilder){ .device = device, .flags = 0x9 };
 }
 static void nvnMemoryPoolBuilderSetFlags(CPU *c)    { MPB->flags = (uint32_t)ARG(1); }

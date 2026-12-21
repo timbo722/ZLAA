@@ -61,7 +61,7 @@ void spv_inst_str(Spv *s, int section, SpvOp op, const uint32_t *before, uint32_
     for (uint32_t i = 0; i < nafter; i++) put(sec, after[i]);
 }
 
-/* Look for an identical type/constant made before. key: op + operands (without result id). */
+/* Look for the same type or constant made before. key: the instruction and its inputs (without the result's id). */
 static uint32_t cached(Spv *s, uint32_t op, const uint32_t *operands, uint32_t n) {
     if (n > 8) return 0;
     for (uint32_t i = 0; i < s->ncache; i++) {

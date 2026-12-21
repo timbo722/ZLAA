@@ -8,8 +8,8 @@ Two kinds of input, for each block size and for linear / sRGB:
   2. random 128-bit blocks: every corner of the format, including invalid blocks.
 Our decoder must match astcenc's decompressor byte for byte, except for blocks we reject (error
 colour: the specification's magenta). astcenc gives opaque white for invalid blocks, and decodes
-HDR endpoint modes even in LDR textures, where we follow the specification (error colour).
-Such blocks are counted, not failed: textures made for LDR never contain them.
+high-dynamic-range blocks even in ordinary textures, where we follow the specification (error colour).
+Such blocks are counted, not failed: ordinary textures never contain them.
 """
 import argparse
 import ctypes

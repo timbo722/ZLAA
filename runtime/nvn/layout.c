@@ -1,9 +1,9 @@
 /*
- * layout.c - NVN texture formats, and how the Tegra X1 lays textures out in memory.
+ * layout.c - NVN texture formats, and how the Switch's chip (the Tegra X1) lays textures out in memory.
  *
- * In C, a 2D array `pixel[y][x]` is stored row after row ("pitch linear"). The Switch GPU
- * mostly stores textures "block-linear" instead, which keeps pixels that are close in 2D close
- * in memory too:
+ * In C, a 2D array `pixel[y][x]` is stored row after row ("pitch linear"). The Switch's GPU
+ * mostly stores textures in tiles instead ("block-linear"), which keeps pixels that are close
+ * on screen close in memory too:
  *   - A GOB ("group of bytes") is a tile 64 bytes wide and 8 rows tall: 512 bytes.
  *   - A block is 2^block_height GOBs stacked vertically (and 2^block_depth deep, for 3D).
  *   - The surface is a grid of blocks: left to right, then top to bottom.
@@ -93,7 +93,7 @@ void tex_shape(const TexDesc *d, TexShape *s) {
     case TARGET_CUBE_ARRAY:     s->layers = d->depth ? d->depth : 1; break;
     case TARGET_CUBE:           s->layers = 6; break;
     }
-    /* multisampled textures store the samples as a bigger image: 2 = 2x1, 4 = 2x2, 8 = 4x2 */
+    /* textures with several samples per pixel (anti-aliasing) store them as a bigger image: 2 = 2x1, 4 = 2x2, 8 = 4x2 */
     if (d->target == TARGET_2D_MS || d->target == TARGET_2D_MS_ARRAY) {
         uint32_t n = d->samples;
         s->width *= n >= 8 ? 4 : n >= 2 ? 2 : 1;
@@ -108,7 +108,7 @@ void tex_shape(const TexDesc *d, TexShape *s) {
     if (s->block_depth_log2 > 5) s->block_depth_log2 = 5;
 }
 
-/* Smaller mip levels use smaller blocks, so a block is never much taller than the level. */
+/* The smaller copies of a texture (mip levels) use smaller blocks, so a block is never much taller than the level. */
 LevelShape tex_level(const TexShape *s, uint32_t level) {
     LevelShape l = { 0 };
     for (uint32_t i = 0; i <= level; i++) {
@@ -153,22 +153,22 @@ uint32_t texture_storage_alignment(const TexDesc *d) {
     return d->target == TARGET_BUFFER || (d->flags & TEXTURE_FLAG_LINEAR) ? 32 : 512;
 }
 
-/* Byte offset of (x bytes, y rows, z slices) in a block-linear surface whose rows are
- * width_gobs GOBs wide and whose block grid has block_rows rows per slice of blocks. */
+/* Byte position of (x bytes, y rows, z slices) in a tiled texture whose rows are width_gobs
+ * GOBs wide and whose grid of blocks has block_rows rows per slice. */
 static uint64_t gob_offset(uint32_t x, uint32_t y, uint32_t z, uint32_t width_gobs, uint32_t block_rows,
                            uint32_t bh, uint32_t bd) {
     uint32_t gob_y = y >> 3;
     uint64_t block_size = 512ull << (bh + bd);
     uint64_t block = ((uint64_t)(z >> bd) * block_rows + (gob_y >> bh)) * width_gobs + (x >> 6);
     uint64_t gob = ((uint64_t)(z & ((1u << bd) - 1)) << bh) | (gob_y & ((1u << bh) - 1));
-    /* inside the GOB: 16-byte pieces in this order (from the Tegra X1 TRM / envytools) */
+    /* inside the GOB: 16-byte pieces in this order (from the Tegra X1's reference manual) */
     uint32_t xi = x & 63, yi = y & 7;
     uint32_t in_gob = ((xi >> 5) << 8) | ((yi >> 1) << 6) | (((xi >> 4) & 1) << 5) | ((yi & 1) << 4) | (xi & 15);
     return block * block_size + gob * 512 + in_gob;
 }
 
-/* Copy one level between block-linear `tiled` and a linear buffer with the given row and slice
- * pitch. Region in blocks: x/y/z offset and width/height/depth. */
+/* Copy one level between the tiled texture `tiled` and a row-after-row buffer with the given bytes
+ * per row and per slice. The area in blocks: x/y/z start and width/height/depth. */
 void tex_copy_level(uint8_t *tiled, uint8_t *linear, const TexShape *s, const LevelShape *l,
                     const uint32_t region[6], uint64_t row_pitch, uint64_t slice_pitch, int to_linear) {
     uint32_t bpb = s->fmt->bytes;
@@ -177,7 +177,7 @@ void tex_copy_level(uint8_t *tiled, uint8_t *linear, const TexShape *s, const Le
     for (uint32_t z = 0; z < region[5]; z++)
         for (uint32_t y = 0; y < region[4]; y++) {
             uint8_t *row = linear + z * slice_pitch + y * row_pitch;
-            /* a texel of 3, 6 or 12 bytes can straddle two 16-byte pieces: go byte by byte */
+            /* a pixel of 3, 6 or 12 bytes can lie across two 16-byte pieces: go byte by byte */
             uint32_t unit = (bpb & (bpb - 1)) ? 1 : bpb, n = region[3] * bpb / unit;
             for (uint32_t i = 0; i < n; i++) {
                 uint64_t o = gob_offset(region[0] * bpb + i * unit, region[1] + y, region[2] + z, width_gobs,

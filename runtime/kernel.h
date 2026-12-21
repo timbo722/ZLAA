@@ -1,10 +1,10 @@
 /*
- * kernel.h - a small stand-in for the Horizon kernel (the Switch's OS kernel).
+ * kernel.h - a small stand-in for the Switch's operating system kernel (called Horizon).
  *
  * On a real Switch the game asks the kernel for things with the SVC instruction
- * ("supervisor call"): map memory, create threads, wait on events, talk to services.
- * Our recompiled code calls recomp_svc() instead, and svc.c answers using the state
- * kept here: the process's memory map and its handle table.
+ * ("supervisor call"): get memory, create threads, wait on events, talk to services.
+ * Our translated game code calls recomp_svc() instead, and svc.c answers using what is
+ * kept here: the game's memory map and its table of handles.
  *
  * Reference: switchbrew.org/wiki/SVC.
  */
@@ -31,10 +31,10 @@
 #define R_INVALID_PRIORITY     KRESULT(112)
 #define R_OUT_OF_RESOURCE      KRESULT(103)
 
-/* ---- the address space we give the game (all inside guest_memory's reservation) ----
- * A real 39-bit Switch process has bigger regions; we pick smaller ones that fit our
- * 64 GiB reservation. The game asks for these with svcGetInfo, so it adapts. */
-#define ASPACE_BASE    0x0008000000ull   /* code (modules) starts here */
+/* ---- the addresses we give the game (all inside guest_memory's reserved block) ----
+ * On a real Switch these regions are bigger; we pick smaller ones that fit our 64 GiB
+ * block. The game asks where they are (svcGetInfo), so it adapts. */
+#define ASPACE_BASE    0x0008000000ull   /* the program files start here */
 #define ASPACE_END     0x1000000000ull   /* = GUEST_SPACE_SIZE */
 #define HEAP_BASE      0x0100000000ull   /* svcSetHeapSize memory */
 #define HEAP_SIZE      0x0180000000ull   /* 6 GiB, as on hardware */
@@ -42,11 +42,11 @@
 #define ALIAS_SIZE     0x0400000000ull
 #define STACK_BASE     0x0800000000ull   /* thread stacks (svcMapMemory into here) */
 #define STACK_SIZE     0x0080000000ull
-#define KMAP_BASE      0x0900000000ull   /* where the kernel itself puts things: TLS, shared memory */
+#define KMAP_BASE      0x0900000000ull   /* where the kernel itself puts things: each thread's own area, shared memory */
 #define KMAP_SIZE      0x0400000000ull
 
 /* ---- memory map, as svcQueryMemory reports it ---- */
-enum {                                 /* MemoryState (low byte); switchbrew "MemoryType" */
+enum {                                 /* what a stretch of memory is (the low byte of the Switch's MemoryState) */
     MEM_FREE = 0x00, MEM_CODE = 0x03, MEM_CODE_DATA = 0x04, MEM_HEAP = 0x05, MEM_SHARED = 0x06,
     MEM_ALIAS = 0x07, MEM_IPC = 0x0A, MEM_STACK = 0x0B, MEM_THREAD_LOCAL = 0x0C,
     MEM_TRANSFERRED = 0x0D, MEM_INACCESSIBLE = 0x10,
@@ -54,7 +54,7 @@ enum {                                 /* MemoryState (low byte); switchbrew "Me
 enum { PERM_NONE = 0, PERM_R = 1, PERM_W = 2, PERM_X = 4, PERM_RW = 3, PERM_RX = 5 };
 
 /* Record that [addr, addr+size) now has this state and permission (replaces what was
- * there), and set the host page protection to match. 0 on success. */
+ * there), and set the real memory protection to match. 0 on success. */
 int kmem_map(uint64_t addr, uint64_t size, int state, int perm);
 /* Describe the block containing addr (Free blocks are the gaps between mapped ones). */
 void kmem_query(uint64_t addr, uint64_t *base, uint64_t *size, int *state, int *perm);
@@ -62,20 +62,20 @@ void kmem_query(uint64_t addr, uint64_t *base, uint64_t *size, int *state, int *
  * Returns its address, or 0 if there is no room. */
 uint64_t kmem_map_free(uint64_t lo, uint64_t hi, uint64_t size, int state, int perm);
 
-/* ---- handles: small integers the game uses to refer to kernel objects ---- */
+/* ---- handles: small numbers the game uses to name kernel objects (threads, events, sessions) ---- */
 enum { KOBJ_NONE, KOBJ_THREAD, KOBJ_PROCESS, KOBJ_SESSION, KOBJ_WRITABLE_EVENT, KOBJ_READABLE_EVENT,
        KOBJ_TRANSFER_MEMORY, KOBJ_SHARED_MEMORY };
 
-/* Memory shared between a service and the game (svcMapSharedMemory). It lives in a memfd:
- * the service writes through `host`, the game sees the same bytes where it maps it. */
+/* Memory shared between a service and the game (svcMapSharedMemory). It lives in a shared-memory
+ * file: the service writes through `host`, the game sees the same bytes where it put it. */
 typedef struct { int fd; uint64_t size; uint8_t *host; } KSharedMemory;
 KSharedMemory *kshm_new(uint64_t size);            /* zero-filled; exits if out of memory */
 uint32_t kshm_handle(KSharedMemory *shm);          /* a new handle to give the game */
 
-/* Memory the game lends to a service (svcCreateTransferMemory). Our services can read guest
+/* Memory the game lends to a service (svcCreateTransferMemory). Our services can read the game's
  * memory directly, so this just remembers where it is. */
 typedef struct { uint64_t addr, size; uint32_t perm; } KTransferMemory;
-#define HANDLE_CURRENT_PROCESS 0xFFFF8000u   /* pseudo-handles that always mean "me" */
+#define HANDLE_CURRENT_PROCESS 0xFFFF8000u   /* special handles that always mean "this thread" / "this process" */
 #define HANDLE_CURRENT_THREAD  0xFFFF8001u
 
 typedef struct {
@@ -86,21 +86,21 @@ typedef struct {
 uint32_t khandle_new(int type, void *obj);         /* 0 if the table is full */
 KHandle *khandle_get(uint32_t handle);             /* NULL if not a valid handle */
 int khandle_close(uint32_t handle);                /* 0 on success */
-/* Thread-local storage: one 0x200-byte slot per thread, carved from pages we map. */
+/* Each thread's own small area (thread-local storage): one 0x200-byte slot per thread, cut from pages we set up. */
 uint64_t ktls_alloc(void);                         /* 0 if out of memory */
 
 /* One lock for all thread/sync state. Kernel code that sleeps holds it while deciding. */
 void klock(void);
 void kunlock(void);
 
-/* ---- threads: each guest thread runs on its own host thread (kthread.c) ---- */
+/* ---- threads: each of the game's threads runs on a real thread of its own (kthread.c) ---- */
 enum { WAIT_NONE, WAIT_MUTEX, WAIT_CONDVAR, WAIT_ADDRESS, WAIT_SYNC };
 #define MAX_WAIT_HANDLES 64
 
 typedef struct KThread {
     CPU cpu;                /* this thread's registers */
     uint64_t id;
-    uint64_t tls;           /* guest address of its 0x200-byte thread-local area */
+    uint64_t tls;           /* the game address of its own 0x200-byte area */
     uint64_t entry, arg, stack_top;
     int priority, core;
     uint32_t handle;
@@ -109,7 +109,7 @@ typedef struct KThread {
     /* while asleep in the kernel (all guarded by the kernel lock) */
     int wait;               /* WAIT_* : what it is waiting for */
     uint64_t wait_seq;      /* when it started waiting: equal priorities wake in order */
-    uint64_t wait_addr;     /* mutex / condvar key / arbiter address */
+    uint64_t wait_addr;     /* the address it waits on: a mutex, a condition variable or a counter */
     uint64_t mutex_addr;    /* WAIT_CONDVAR: the mutex to take back when signalled */
     uint32_t mutex_tag;     /* the value that marks this thread as a mutex's owner */
     uint32_t wait_handles[MAX_WAIT_HANDLES];
@@ -118,12 +118,12 @@ typedef struct KThread {
     int woken;
     uint32_t wait_result;
     int wait_index;         /* WAIT_SYNC: which handle was signalled */
-    void *host_cond;        /* pthread_cond_t, sleeps here */
+    void *host_cond;        /* it sleeps on this condition variable */
 } KThread;
 
 KThread *kthread_current(void);
-/* The game's main thread gets the fastest core to itself (nvn/exec.c pins it there). Threads made
- * after that would inherit its one-core mask: each new host thread calls host_thread_init to run
+/* The game's main thread may get the fastest core to itself (nvn/exec.c keeps it there). Threads
+ * made after that would inherit "only that core": each new thread calls host_thread_init to run
  * on the other cores instead. */
 void host_main_core(int cpu);
 void host_thread_init(void);
@@ -143,7 +143,7 @@ uint32_t kevent_readable_handle(KEvent *e);
 void kevent_signal(KEvent *e);
 void kevent_clear(KEvent *e);
 
-/* The SVCs for threads and synchronization, in kthread.c */
+/* The kernel calls for threads and waiting, in kthread.c */
 void svc_create_thread(CPU *c);
 void svc_start_thread(CPU *c);
 void svc_exit_thread(CPU *c);
@@ -180,13 +180,13 @@ typedef struct {
 
 extern KProcess kproc;
 
-/* Read main.npdm, set up the memory map for the loaded modules, create the main thread.
- * Then kernel_start_main() runs the first module's entry point (rtld) like the real kernel,
+/* Read main.npdm (the game's settings file), set up the memory map for the loaded program files,
+ * create the main thread. Then kernel_start_main() starts the first file (rtld) like the real kernel,
  * on a new thread; kernel_wait_main() waits up to timeout_ms, returns 1 once the game ended. */
 int kernel_init(const char *exefs_dir, const GameImage *img);
 int kernel_start_main(void);
 int kernel_wait_main(int timeout_ms);
-void kernel_dump_state(void);       /* registers + host backtrace, for crash reports */
+void kernel_dump_state(void);       /* registers and the call chain, for crash reports */
 extern void (*kernel_crash_hook)(void);   /* after a crash report, before the process dies (main.c: the log written out) */
 
 /* The app in the background (Android) or the pause menu open: the timers that drive the game (vsync,
@@ -202,7 +202,7 @@ int kernel_wait_resumed(void);
  * variable again when this changed */
 extern volatile int kernel_settings_gen;
 
-/* Log of SVCs as they happen, when the LAA_TRACE_SVC environment variable is set */
+/* A log line per kernel call, when the LAA_TRACE_SVC setting is on */
 extern int ktrace;
 extern int ktrace_wait;     /* LAA_TRACE_WAIT: what threads go to sleep on */
 

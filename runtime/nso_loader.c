@@ -1,8 +1,8 @@
 /*
- * nso_loader.c - read NSO files and decompress them into guest memory.
+ * nso_loader.c - read the game's program files (NSO files) and unpack them into the game's memory.
  * Follows recompiler/nso_loader.py step by step; see there (and switchbrew.org/wiki/NSO)
- * for what the formats mean. Every offset read from the files is bounds-checked, so a
- * damaged dump gives an error message instead of a crash.
+ * for what the formats mean. Every position read from the files is checked against the file's
+ * size, so damaged game files give an error message instead of a crash.
  */
 #include "nso_loader.h"
 #include "guest_memory.h"
@@ -36,7 +36,7 @@ static uint8_t *read_file(const char *path, size_t *len) {
     return buf;
 }
 
-/* LZ4 block format: a series of (literal bytes to copy, then a match = copy `len` bytes
+/* LZ4 compression: a series of (bytes to copy as they are, then a repeat = copy `len` bytes
  * from `offset` bytes back in the output). Returns 0 if exactly dst_len bytes came out. */
 static int lz4_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len) {
     size_t i = 0, o = 0;
@@ -50,7 +50,7 @@ static int lz4_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size
         if (lit > src_len - i || lit > dst_len - o) return -1;
         memcpy(dst + o, src + i, lit);
         i += lit; o += lit;
-        if (i >= src_len) break;                 /* the last sequence has only literals */
+        if (i >= src_len) break;                 /* the last piece has no repeat */
         if (src_len - i < 2) return -1;
         size_t offset = src[i] | ((size_t)src[i + 1] << 8);
         i += 2;
@@ -61,7 +61,7 @@ static int lz4_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size
         }
         len += 4;
         if (offset == 0 || offset > o || len > dst_len - o) return -1;
-        for (size_t k = 0; k < len; k++, o++)    /* byte by byte: a match may overlap itself */
+        for (size_t k = 0; k < len; k++, o++)    /* byte by byte: a repeat may overlap the bytes it is writing */
             dst[o] = dst[o - offset];
     }
     return o == dst_len ? 0 : -1;
@@ -72,7 +72,7 @@ int nso_load_exefs(const char *exefs_dir, uint64_t base, GameImage *out) {
     memset(out, 0, sizeof *out);
     uint64_t addr = base;
 
-    /* ---- 1. read every module and place it in memory, in the fixed order ---- */
+    /* ---- 1. read every program file and place it in memory, in the fixed order ---- */
     for (int k = 0; k < MAX_MODULES; k++) {
         char path[4096];
         size_t len = 0;
@@ -85,7 +85,7 @@ int nso_load_exefs(const char *exefs_dir, uint64_t base, GameImage *out) {
         uint32_t flags = rd32(file + 0x0C);
         if (flags & 0x80) FAIL("%s uses zstd compression (firmware 22+ format), not supported", path);
 
-        /* header: text at 0x10, rodata at 0x20, data at 0x30 = (file offset, memory offset, size) */
+        /* header: code at 0x10, read-only data at 0x20, data at 0x30 = (place in the file, place in memory, size) */
         uint64_t *offs[3] = { &m->text_off, &m->ro_off, &m->data_off };
         uint64_t *sizes[3] = { &m->text_size, &m->ro_size, &m->data_size };
         for (int s = 0; s < 3; s++) {
@@ -140,10 +140,10 @@ int nso_load_exefs(const char *exefs_dir, uint64_t base, GameImage *out) {
         goto fail;
     }
 
-    /* No relocations here: like the real kernel we leave that to rtld, which runs first.
-     * (rtld binds imports lazily and checks that the slots still hold their original
-     * values, so they must not be filled in ahead of time.) kernel_init() sets the
-     * final access rights. */
+    /* Addresses inside the files aren't fixed up here: like the Switch, we leave that to rtld (the
+     * game's own loader), which runs first. (rtld fills in links to other files only when they are
+     * first used, and checks that their slots still hold the original values, so they must not be
+     * filled in ahead of time.) kernel_init() sets the final access rights. */
     return 0;
 
 fail:
@@ -151,8 +151,8 @@ fail:
     return -1;
 }
 
-/* Elf64_Sym (24 bytes): name offset (4), info (1), other (1), section (2), value (8), size (8).
- * Section 0 means "not defined here" (an import). */
+/* One entry of the table of names (24 bytes): where its name is (4), kind (1), other (1), section (2), address (8),
+ * size (8). Section 0 means "not in this file" (it comes from another file). */
 uint64_t nso_find_symbol(const GameImage *img, const char *name) {
     size_t len = strlen(name);
     for (int k = 0; k < img->count; k++) {

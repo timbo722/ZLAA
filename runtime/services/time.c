@@ -1,10 +1,10 @@
 /*
  * time.c - "time:u" (also time:a, time:s): clocks and time zones.
  *
- *   ISystemClock     wall-clock time, POSIX seconds (user / network / local clocks)
- *   ISteadyClock     seconds since boot, never goes backwards
- *   ITimeZoneService POSIX time <-> calendar date, as UTC (the clocks above already tell local
- *                    time), with the C library's gmtime/timegm: no Switch time-zone files needed.
+ *   ISystemClock     the time of day, as seconds since 1970 (user / network / local clocks)
+ *   ISteadyClock     seconds since the console started, never goes backwards
+ *   ITimeZoneService seconds <-> calendar date, without any time zone (the clocks above already
+ *                    tell local time), with the C library's gmtime/timegm: no Switch time-zone files.
  *
  * switchbrew.org/wiki/Glue_services#time:a.2C_time:s.2C_time:u
  */
@@ -20,9 +20,9 @@ static const uint8_t clock_source_id[16] = { 'L', 'A', 'A', 'R', 'e', 'c', 'o', 
 
 static int64_t steady_seconds(void) { return (int64_t)(recomp_cntpct() / 19200000); }
 
-/* The clocks tell local wall time (POSIX seconds + the device's UTC offset). The game shows
- * the clock as it is (it never asks the time zone service to convert), so with UTC its save
- * times were hours off. The time zone service then works in UTC, not to apply it twice. */
+/* The clocks tell local time (seconds since 1970 + the phone's time-zone difference). The game
+ * shows the clock as it is (it never asks the time zone service to convert), so without that its
+ * save times were hours off. The time zone service then adds nothing, so it isn't added twice. */
 static int64_t now_local(void) {
     time_t t = time(NULL);
     struct tm tm;
@@ -36,10 +36,10 @@ static void out_time_point(IpcCall *call) {
     ipc_out_bytes(call, clock_source_id, 16);
 }
 
-/* ---- the shared page the game reads clocks from (time:u cmd 20) ----
- * Each value is a "lock-free atomic": u32 counter, then two copies; the reader uses copy
- * (counter & 1). We write both copies once and never change them: the clocks keep moving
- * because the game adds the current tick count to these offsets itself. */
+/* ---- the shared page the game reads clocks from (time:u command 20) ----
+ * Each value is stored so it can be read without a lock: a counter, then two copies; the reader
+ * uses copy (counter & 1). We write both copies once and never change them: the clocks keep moving
+ * because the game adds the CPU's current tick count to these starting points itself. */
 static KSharedMemory *time_shm;
 
 static void put_system_clock_context(uint8_t *p) {   /* counter, then 2 x SystemClockContext */

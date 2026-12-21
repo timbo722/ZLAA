@@ -3,9 +3,9 @@
  *
  *   pctl   parental controls: no restrictions are set
  *   aoc:u  add-on content (DLC): none installed
- *   mm:u   multimedia clock requests (video decoding): accepted, nothing to change
- *   prepo  play reports (usage statistics for Nintendo): accepted and dropped. The pause menu
- *          sends one when its tabs change: unimplemented, that ended the game.
+ *   mm:u   requests for faster clocks while a video plays: accepted, nothing to change
+ *   prepo  play reports (usage statistics for Nintendo): accepted and thrown away. The game's pause
+ *          menu sends one when its tabs change: before this service existed, that ended the game.
  *
  * switchbrew.org/wiki/Parental_Control_services, switchbrew.org/wiki/NS_Services#aoc:u
  */
@@ -103,7 +103,7 @@ static void prepo_dispatch(ServiceObject *self, IpcCall *call) {
     case 10400:                 /* GetSystemSessionId -> u64 */
         ipc_out64(call, 0);
         break;
-    default:                    /* SaveReport(WithUser)(Old/Old2), RequestImmediateTransmission, ...: dropped */
+    default:                    /* SaveReport and its variants, RequestImmediateTransmission, ...: thrown away */
         break;
     }
 }

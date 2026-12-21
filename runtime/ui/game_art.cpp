@@ -1,14 +1,14 @@
 /*
- * game_art.cpp - the game's own logo for the start screen's title, read from the player's dump while the app runs and
+ * game_art.cpp - the game's own logo for the start screen's title, read from the player's game files while the app runs and
  * drawn in the menus' colours. Nothing of the game is in this repository or the app: without game files the start
  * screen shows the name as text.
  *
  * The title screen's pictures are in romfs/region_common/ui/StartUp.arc: a SARC archive (a list of named files)
  * holding timg/__Combined.bntx, a BNTX texture container. Its "Logo_00^f" is the logo, 1092 x 546, two 8-bit
  * channels (R8G8): the letters' shape, and a soft edge around them (the game colours it itself). Like every Switch
- * texture it is block-linear: 64-byte x 8-row tiles ("GOBs") stacked in blocks, not row after row.
- * Here: RGBA, premultiplied (what the menu's renderer takes), the letters in the menus' gold (pale at the top, deeper
- * below) and the soft edge as a faint warm glow around them, like the egg's.
+ * texture its pixels are not stored row after row but in small tiles (64 bytes x 8 rows, "GOBs") grouped in blocks.
+ * Here it becomes RGBA with colours multiplied by their opacity (what the menus' drawing code takes), the letters in
+ * the menus' gold (pale at the top, deeper below) and the soft edge as a faint warm glow around them, like the egg's.
  */
 #include "ui_internal.h"
 #include <SDL3/SDL.h>
@@ -29,7 +29,7 @@ bool sarc_file(const std::vector<uint8_t> &b, const char *name, size_t &start, s
     size_t sfat = u16(b, 4), data = u32(b, 0xC);
     if (sfat + 12 > b.size() || memcmp(b.data() + sfat, "SFAT", 4) != 0) return false;
     uint32_t count = u16(b, sfat + 6);
-    size_t names = sfat + 12 + 16 * (size_t)count + 8;  /* (past the SFNT header) */
+    size_t names = sfat + 12 + 16 * (size_t)count + 8;  /* (past the archive's file-name table header) */
     for (uint32_t i = 0; i < count; i++) {
         size_t node = sfat + 12 + 16 * (size_t)i;
         uint32_t attr = u32(b, node + 4);
@@ -58,7 +58,7 @@ bool logo_channels(const char *romfs, std::vector<uint8_t> &shape, int &width, i
     uint32_t count = u32(b, 0x24);
     uint64_t infos = u64(b, 0x28);
     for (uint32_t i = 0; i < count; i++) {
-        uint64_t t = u64(b, infos + 8 * i);         /* a BRTI: the texture's description */
+        uint64_t t = u64(b, infos + 8 * i);         /* a BRTI block: the texture's description */
         if (t + 0x78 > b.size() || memcmp(b.data() + t, "BRTI", 4) != 0) return false;
         uint64_t name = u64(b, t + 0x60);
         uint32_t len = u16(b, name);
@@ -72,7 +72,7 @@ bool logo_channels(const char *romfs, std::vector<uint8_t> &shape, int &width, i
         shape.assign((size_t)w * h * 2, 0);
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) {
-                uint32_t xb = x * 2, gy = y % 8, gx = xb % 64;   /* (byte x within the row; its place in the GOB) */
+                uint32_t xb = x * 2, gy = y % 8, gx = xb % 64;   /* (byte x within the row; its place in its tile) */
                 uint64_t at = data + (uint64_t)(y / rows) * gobs_x * (512u << block_log2) + (uint64_t)(xb / 64) * (512u << block_log2)
                             + (uint64_t)((y % rows) / 8) * 512 + (gx / 32) * 256 + (gy / 2) * 64 + ((gx % 32) / 16) * 32
                             + (gy % 2) * 16 + (gx % 16);
@@ -102,7 +102,7 @@ bool game_logo_rgba(const char *romfs, std::vector<uint8_t> &rgba, int &width, i
             for (int x = 0; x < made_w; x++) {
                 size_t i = (size_t)y * made_w + x;
                 float fill = ch[i * 2] / 255.0f, glow = ch[i * 2 + 1] / 255.0f * 0.35f * (1 - fill), v = (float)y / made_h;
-                uint8_t *p = &made[i * 4];               /* (premultiplied: gold letters, pale at the top; gold glow) */
+                uint8_t *p = &made[i * 4];               /* (colours multiplied by opacity: gold letters, pale at the top; a gold glow) */
                 p[0] = (uint8_t)(fill * (255 - 22 * v) + glow * 233 + 0.5f);
                 p[1] = (uint8_t)(fill * (241 - 45 * v) + glow * 196 + 0.5f);
                 p[2] = (uint8_t)(fill * (196 - 90 * v) + glow * 106 + 0.5f);

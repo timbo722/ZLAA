@@ -1,5 +1,5 @@
 /*
- * test_cheats.c - the cheat VM (runtime/cheats.c) on a fake game memory:
+ * test_cheats.c - the cheat code interpreter (runtime/cheats.c) on a pretend game memory:
  *   cc -I runtime tests/test_cheats.c runtime/cheats.c -o /tmp/test_cheats -lpthread && /tmp/test_cheats
  * Memory: 0x8000000.. "code" (read + execute), then data (read + write); everything else unmapped.
  */

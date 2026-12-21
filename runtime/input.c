@@ -25,9 +25,9 @@ void input_set(const InputState *s) {
     pthread_mutex_unlock(&lock);
 }
 
-/* The game reads the controller once a frame. The host samples it every ~10 ms, so a tap shorter
+/* The game reads the controller once a frame. We read the real one every ~10 ms, so a tap shorter
  * than a frame (a slow one, while loading) could fall between two of the game's reads: presses
- * are held for PRESS_FRAMES presented frames (the game frame after this one and the next). */
+ * are held for PRESS_FRAMES shown frames (the game's frame after this one and the next). */
 #define PRESS_FRAMES 2
 static uint64_t press_frame[64];                     /* per button bit: frame of the last press + 1 */
 

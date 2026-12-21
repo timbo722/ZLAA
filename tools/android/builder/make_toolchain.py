@@ -31,7 +31,7 @@ ZIG = ("https://ziglang.org/download/0.14.1/zig-aarch64-linux-0.14.1.tar.xz",
        "f7a654acc967864f7a050ddacfaa778c7504a0eca8d2b678839c21eea47c992b")
 PY_VERSION = "3.14"
 
-# extension modules the recompiler (or Python's start-up) imports; the rest are left out
+# Python's compiled modules the recompiler (or Python's start-up) imports; the rest are left out
 DYNLOAD = {"_bisect", "_blake2", "_heapq", "_md5", "_sha1", "_sha2", "_sha3", "_struct", "_random", "_json",
            "_pickle", "_posixsubprocess", "array", "binascii", "math", "select", "fcntl", "zlib"}
 STDLIB_SKIP = ("test/", "idlelib/", "tkinter/", "turtledemo/", "ensurepip/", "pydoc_data/", "lib-dynload/",

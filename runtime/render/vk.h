@@ -1,10 +1,11 @@
 /*
  * vk.h - the Vulkan renderer's shared state and the Vulkan functions it uses.
  *
- * We don't link against libvulkan: SDL finds the Vulkan loader at run time (on Android it is
+ * The app isn't linked to the Vulkan library: SDL finds it when the app starts (on Android it is
  * part of the system) and gives us vkGetInstanceProcAddr, from which we look up every other
- * function. Each function we use is listed once in VK_FUNCTIONS, and the X-macro trick turns
- * that list into function-pointer variables and the code that loads them.
+ * function. Each function we use is listed once in VK_FUNCTIONS, and a macro trick (the list is
+ * expanded twice with different X definitions) turns it into function-pointer variables and the
+ * code that fills them in.
  */
 #ifndef VK_H
 #define VK_H
@@ -85,14 +86,14 @@ typedef struct {
     uint32_t image_count;
     VkImage images[8];
     VkCommandPool pool;
-    int cpu_renderer;                /* the device is a CPU renderer (llvmpipe: WSL has no GPU driver) */
-    int host_import;                 /* VK_EXT_external_memory_host: GPU access to guest memory */
+    int cpu_renderer;                /* the "GPU" is really software on the CPU (llvmpipe: WSL has no GPU driver) */
+    int host_import;                 /* VK_EXT_external_memory_host: the GPU can use the game's memory directly */
     int demote;                      /* shaderDemoteToHelperInvocation (Vulkan 1.3; pipeline.c LAA_KIL_DEMOTE) */
     int pipe_stats;                  /* VK_KHR_pipeline_executable_properties on (LAA_PIPE_STATS) */
     VkDeviceSize import_alignment;
-    int fd_export;                   /* otherwise VK_KHR_external_memory_fd: pools become exported memory (buffer.c) */
+    int fd_export;                   /* otherwise VK_KHR_external_memory_fd: the game's graphics memory is GPU memory shared with the CPU (buffer.c) */
     VkPhysicalDeviceLimits limits;
-    VkPipelineCache pipeline_cache;  /* the driver's compiled pipelines, kept between runs */
+    VkPipelineCache pipeline_cache;  /* the driver's compiled shaders, kept between runs */
 } Vk;
 extern Vk vk;
 

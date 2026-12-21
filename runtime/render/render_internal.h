@@ -10,10 +10,10 @@
 #include "vk.h"
 #include "nvn/nvn.h"
 
-/* A Vulkan image standing for a guest texture (image.c) */
+/* A Vulkan image standing in for one of the game's textures (image.c) */
 typedef struct HostImage {
-    struct HostImage *next;          /* hash bucket chain */
-    uint64_t address;                /* guest address of the texture's storage */
+    struct HostImage *next;          /* the next image in the same slot of the lookup table */
+    uint64_t address;                /* the game address of the texture's memory */
     TexDesc desc;
     VkImage image;
     VkDeviceMemory memory;
@@ -21,17 +21,17 @@ typedef struct HostImage {
     VkFormat format;
     VkImageAspectFlags aspects;
     uint32_t width, height, depth, layers, levels;
-    int needs_upload;                /* guest memory has data the image doesn't */
+    int needs_upload;                /* the game's memory has newer pixels than the image */
     int layout_ready;                /* moved to VK_IMAGE_LAYOUT_GENERAL */
-    int gpu_written;                 /* rendered into: the image is newer than guest memory */
-    int astc_decode;                 /* ASTC the GPU can't sample: decoded to RGBA8 on upload */
+    int gpu_written;                 /* drawn into: the image is newer than the game's memory */
+    int astc_decode;                 /* ASTC the GPU can't read: decoded to plain RGBA when copied to the GPU */
     VkFormat view_format;            /* the other format views may have (sRGB <-> UNORM twin), or UNDEFINED */
-    uint64_t hash;                   /* of its guest memory when last uploaded (CPU writes, image.c) */
+    uint64_t hash;                   /* a fingerprint of its memory when last copied to the GPU (to see the game's CPU writes, image.c) */
     uint64_t checked;                /* frame of the last hash check */
     uint64_t hot_until;              /* changed recently: check every frame until this frame */
     uint64_t gpu_frame;              /* frame of the last GPU write */
-    int hash_valid;                  /* `hash` describes guest memory as it is now */
-    int preloaded;                   /* uploaded before its first use: that use checks the hash */
+    int hash_valid;                  /* `hash` matches the game's memory as it is now */
+    int preloaded;                   /* copied to the GPU before its first use: that use checks the fingerprint */
     struct ImageView *views;         /* views made for sampling it (image.c) */
     VkImageAspectFlags pending_clear;   /* cleared, but not yet: see render_image_clear */
     VkClearValue clear_value;
@@ -43,13 +43,13 @@ HostImage *render_image(const Texture *t);       /* find or create; NULL for uns
 HostImage *render_image_find(uint64_t texture);  /* find only */
 void render_reupload_all(void);
 void render_images_new_frame(void);              /* once per presented frame */
-void render_image_gpu_wrote(HostImage *h);       /* the GPU wrote h: it is newer than guest memory */
+void render_image_gpu_wrote(HostImage *h);       /* the GPU wrote h: it is newer than the game's memory */
 int render_tracing(void);                        /* LAA_TRACE_PIPELINES, within LAA_TRACE_FROM/_FRAMES */
 void render_debug_dump(HostImage *h, const char *path);   /* save a colour image as a PNG (debugging) */
-void render_upload(HostImage *h);                /* guest memory -> image, recorded in render_cmd() */
+void render_upload(HostImage *h);                /* game memory -> image, recorded in render_cmd() */
 void render_image_init_layout(VkCommandBuffer cmd, HostImage *h);
-/* the image for a texture, ready to use: uploaded if the CPU's copy is newer, cleared if a
- * clear is pending; render_image_target: the same, but leaves a pending clear to the render pass */
+/* the image for a texture, ready to use: copied to the GPU if the game's memory is newer, cleared if a
+ * clear is waiting; render_image_target: the same, but leaves a waiting clear to the drawing pass */
 HostImage *render_image_ready(uint64_t texture);
 HostImage *render_image_target(uint64_t texture);
 void render_image_clear(HostImage *h, const VkClearValue *value, VkImageAspectFlags aspects);
@@ -61,76 +61,76 @@ VkImageView render_image_view(HostImage *h, const TextureView *view, int dim, in
 VkImageView render_dummy_view(int dim, int array);
 VkSampler render_sampler(const SamplerDesc *d);
 
-/* ---- submissions (submit.c) ---- */
-/* The command buffer being recorded; recording starts on first use. */
+/* ---- sending work to the GPU (submit.c) ---- */
+/* The list of GPU commands being recorded; recording starts on first use. */
 VkCommandBuffer render_cmd(void);
 /* Send what was recorded to the GPU without waiting (submit.c's notes). */
 void render_submit(void);
 extern pthread_mutex_t render_queue_lock;          /* held around everything that uses vk.queue */
 void render_count_work(void);                    /* a draw or dispatch was recorded (submit.c) */
-uint32_t render_recorded_work(void);             /* how many since the last submission */
-void render_collect_compile_stats(void);          /* background pipeline compiles into render_compile_ms (pipeline.c) */
-int64_t render_last_slow_compile(void);           /* when a pipeline compile last missed the driver's cache (ms, CLOCK_MONOTONIC) */
-#define RENDER_CONTEXTS 8                        /* submissions the CPU may be ahead of the GPU (submit.c) */
-int render_context(void);                        /* the context being recorded (0 .. NCTX-1) */
+uint32_t render_recorded_work(void);             /* how many since work was last sent to the GPU */
+void render_collect_compile_stats(void);          /* shader compiles on other threads, added to render_compile_ms (pipeline.c) */
+int64_t render_last_slow_compile(void);           /* when a shader compile last wasn't in the driver's saved shaders (ms, CLOCK_MONOTONIC) */
+#define RENDER_CONTEXTS 8                        /* how many batches the CPU may be ahead of the GPU (submit.c) */
+int render_context(void);                        /* the batch being recorded (0 .. NCTX-1) */
 int render_serial_done(uint64_t serial);
-void render_pools_reap(void);                     /* free finalized pools the GPU is done with (buffer.c) */
+void render_pools_reap(void);                     /* free the game's freed memory pools once the GPU is done with them (buffer.c) */
 /* LAA_GPU_TIMING_AT: GPU timestamp after a command, with a label to add its time to */
 extern int render_gpu_timing;
 extern int render_passes;
 void render_timestamp(const char *label);
-extern int render_fs_count;                      /* LAA_FS_COUNT: fragment shader runs per draw of the timed frame */
+extern int render_fs_count;                      /* LAA_FS_COUNT: how many pixels each draw of the timed frame shaded */
 void render_fs_count_begin(void);
 void render_fs_count_end(uint64_t fs, const char *target);
 void render_gpu_mark(const char *label);          /* LAA_GPU_WATCH: the GPU's work so far ends here (submit.c) */
 void render_gpu_timing_frame(uint64_t frame);
 /* A full memory barrier: everything before is done and visible to everything after. */
 void render_barrier(VkCommandBuffer cmd);
-/* Space in the staging buffer (CPU-writable memory the GPU copies from), valid until the
- * next flush. May flush first to make room, so call it before render_cmd(). */
+/* Space in the upload buffer (memory the CPU writes and the GPU copies from), valid until work is
+ * next sent. May send work first to make room, so call it before render_cmd(). */
 void *render_staging(uint64_t size, uint64_t *offset);
 VkBuffer render_staging_buffer(void);
-/* Uniform data written by the CPU (e.g. our c0), valid until the next flush */
+/* Shader constants written by the CPU (e.g. our c0), valid until work is next sent */
 extern unsigned render_pool_generation;          /* (buffer.c: pools added or removed) */
 extern unsigned render_pool_removals;            /* (buffer.c: pools removed) */
 void *render_uniforms(uint32_t size, VkBuffer *buffer, VkDeviceSize *offset);
 
-/* ---- GPU access to guest memory (buffer.c) ---- */
-/* The VkBuffer and offset for a GPU (= guest) address inside a memory pool; 0 on success */
+/* ---- the GPU's view of the game's memory (buffer.c) ---- */
+/* The Vulkan buffer and offset for a game address inside a memory pool; 0 on success */
 int render_guest_buffer(uint64_t address, VkBuffer *buffer, VkDeviceSize *offset);
 uint64_t render_guest_device_address(uint64_t address);   /* for shaders' pointers; 0 if none */
 
-/* ---- shaders and pipelines (pipeline.c) ---- */
+/* ---- shaders and pipelines (pipeline.c; a pipeline is Vulkan's compiled shaders plus the drawing settings) ---- */
 #include "render/shader/shader.h"
 typedef struct HostShader {
     struct HostShader *next;
     uint64_t code;
     int stage;
-    uint32_t extra_outputs;          /* vertex: generic outputs added for the fragment shader (shader_translate) */
+    uint32_t extra_outputs;          /* vertex shaders: outputs added so they match what the pixel shader reads (shader_translate) */
     VkShaderModule module;           /* 0: translation failed (info.error says why) */
     ShaderInfo info;
-    uint64_t constants;              /* guest address and size of its c1 data */
+    uint64_t constants;              /* the game address and size of its constants (c1) */
     uint32_t constants_size;
     VkPipeline compute;              /* compute shaders: their pipeline (made on first use) */
 } HostShader;
 HostShader *render_shader(uint64_t code, uint64_t control, int stage, uint32_t extra_outputs);
-/* Constant buffers c0..c15 of each stage are dynamic uniform buffers (their offset is given when
- * the set is bound), so draws that differ only in where their constants are share a descriptor
- * set (draw.c). The Thor allows 32 per set: 16 for each of two stages. */
+/* Each shader's constant blocks c0..c15 are bound with their position given at draw time (Vulkan's
+ * "dynamic uniform buffers"), so draws that differ only in where their constants are can share one
+ * set of bindings (draw.c). The Thor allows 32 per set: 16 for each of two shaders. */
 #define RENDER_DYNAMIC_CBUFS 16
-#define RENDER_LAYOUT_TEXTURES 16   /* textures per stage in the descriptor set layout (the game's shaders use up to
-                                     * 14; the Adreno copies the whole set at each bind: 32 made that copy twice as big) */
+#define RENDER_LAYOUT_TEXTURES 16   /* textures per shader in a set of bindings (the game's shaders use up to 14;
+                                     * the Adreno copies the whole set at each draw: 32 made that copy twice as big) */
 void render_capture_print(uint64_t frame);       /* LAA_DEBUG_VS (pipeline.c) */
 void render_guard_init(void);                    /* LAA_SHADER_GUARD (pipeline.c) */
 void render_guard_check(uint64_t frame);
 
 typedef struct { uint8_t src_color, dst_color, src_alpha, dst_alpha, eq_color, eq_alpha; } BlendKey;
 
-/* Everything a pipeline depends on. Zero it before filling it in: it is compared bytewise. */
+/* Everything a pipeline depends on. Zero it before filling it in: it is compared byte by byte. */
 typedef struct {
     VkShaderModule vs, fs;
     uint64_t vs_code, fs_code;       /* (for messages) */
-    uint32_t vs_inputs;              /* attribute locations the vertex shader reads */
+    uint32_t vs_inputs;              /* the vertex inputs the vertex shader reads */
     uint8_t nattribs;
     struct { uint8_t format, stream; uint16_t offset; } attr[16];
     struct { uint32_t stride, divisor; } stream[16];
@@ -139,12 +139,12 @@ typedef struct {
     uint16_t stencil_ops[2];
     uint8_t blend_enable, logic_op, ncolor, pad;
     uint32_t channel_mask;
-    uint32_t vs_extra;               /* the vertex shader variant's added outputs (render_shader) */
+    uint32_t vs_extra;               /* the outputs added to this version of the vertex shader (render_shader) */
     BlendKey blend[8];
     VkFormat color_format[8], depth_format;
 } PipelineKey;
 VkPipeline render_pipeline(const PipelineKey *k);
-int render_pass_objects(void);                   /* passes with VkRenderPass objects, not dynamic rendering (draw.c) */
+int render_pass_objects(void);                   /* drawing passes made with VkRenderPass objects, not Vulkan's newer "dynamic rendering" (draw.c) */
 VkRenderPass render_compatible_pass(uint32_t ncolor, const VkFormat *color, VkFormat depth);   /* (thread-safe) */
 void render_draw_copy(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h, const VkOffset3D sb[2],
                       VkImageView dst_view, VkFormat dst_format, uint32_t dst_w, uint32_t dst_h, const VkOffset3D db[2],
@@ -156,20 +156,20 @@ void render_draw_copy_filtered(VkCommandBuffer cmd, VkImageView src_view, uint32
                                int linear, int flip, int filter);
 void render_draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h,
                         const VkOffset3D (*sb)[2], VkImageView dst_view, VkFormat dst_format, uint32_t dst_w,
-                        uint32_t dst_h, const VkOffset3D (*db)[2], int n, int linear, int flip, int blend);   /* (draw.c: a copy by drawing, outside a pass;
-                                                    blend: premultiplied src over dst) */
+                        uint32_t dst_h, const VkOffset3D (*db)[2], int n, int linear, int flip, int blend);   /* (draw.c: a copy done by drawing, outside a pass;
+                                                    blend: src laid over dst by its opacity) */
 void render_load_pipeline_keys(const char *path);   /* remembered pipelines (pipeline.c), from vk.c */
 void render_save_pipeline_keys(const char *path);
 VkPipelineLayout render_pipeline_layout(void);
 VkDescriptorSetLayout render_set_layout(void);
-VkPipelineLayout render_compute_layout(void);    /* compute: its own set (bindings from SHADER_COMPUTE * 64) */
+VkPipelineLayout render_compute_layout(void);    /* compute shaders: their own set of bindings (numbered from SHADER_COMPUTE * 64) */
 VkDescriptorSetLayout render_compute_set_layout(void);
 VkPipeline render_compute_pipeline(HostShader *cs);
 VkCompareOp render_compare_op(uint32_t nvn_func);
 
-/* ---- command execution (draw.c) ---- */
-void render_end_rendering_at(const char *file, int line);   /* close the current render pass */
+/* ---- carrying out the game's drawing commands (draw.c) ---- */
+void render_end_rendering_at(const char *file, int line);   /* end the current drawing pass */
 #define render_end_rendering() render_end_rendering_at(__FILE__, __LINE__)   /* (the trace says who ended it) */
-void render_submission_done(int context);        /* the GPU finished that context's work: reuse it */
+void render_submission_done(int context);        /* the GPU finished that batch: its resources can be reused */
 
 #endif

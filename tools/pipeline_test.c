@@ -1,8 +1,8 @@
 /*
  * pipeline_test.c - compile translated shaders with a real Vulkan driver, without the game.
  *
- *   pipeline_test <vertex.spv> <fragment.spv>     build a simple pipeline from the two
- *   pipeline_test <shader.spv>                    build just a shader module
+ *   pipeline_test <vertex.spv> <fragment.spv>     build a simple pipeline (shaders + drawing settings) from the two
+ *   pipeline_test <shader.spv>                    load just the one shader
  *
  * Uses the first Vulkan device (on WSL: llvmpipe). For finding shaders that a driver rejects
  * or crashes on.

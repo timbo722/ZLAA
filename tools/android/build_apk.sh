@@ -12,8 +12,8 @@
 # An APK is a zip file holding:
 #   AndroidManifest.xml   what the app is (binary XML, made by aapt2), and res/: its icon
 #   classes.dex           its Java code, compiled for Android's runtime (SDL's activity, our ZLAAActivity)
-#   lib/arm64-v8a/*.so    native libraries: SDL3 and libmain.so (our runtime; the game itself is
-#                         a library built from your own dump, pushed by tools/thor/deploy.sh)
+#   lib/arm64-v8a/*.so    compiled libraries: SDL3 and libmain.so (the app itself; the game is a
+#                         library built from your own game files, copied over by tools/thor/deploy.sh)
 #   assets/res/...        the menus' documents, style sheets and fonts (res/ in the repo)
 #   assets/builder/...    what building the game code on the device needs besides lib/ (make_toolchain.py)
 #   META-INF/...          a signature: Android installs only signed apps
@@ -53,13 +53,13 @@ jout=$(javac -nowarn -source 11 -target 11 -classpath "$PLATFORM" -d "$OUT/class
 echo "$jout" | grep -v -E "^warning|^Note:|^[0-9]+ warning" || true
 "$BT/d8" --release --min-api 30 --lib "$PLATFORM" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 
-# 3. Native libraries. Debug info stripped (it would make libmain.so several times bigger);
-#    the dynamic symbols stay, so crash backtraces still name f_<guest address> functions.
+# 3. Compiled libraries. Debugging information removed (it would make libmain.so several times bigger);
+#    the public names stay, so crash reports still name the functions.
 "$STRIP" --strip-debug -o "$OUT/zip/lib/arm64-v8a/libmain.so" "$A/build/game/libmain.so"
 "$STRIP" --strip-debug -o "$OUT/zip/lib/arm64-v8a/libSDL3.so" "$A/prefix/lib/libSDL3.so"
 
-# 3b. The game code is built on the device (host/builder.c): Python, the python command and zig as native
-#     libraries (the only place an app may run programs from), the rest as an asset (make_toolchain.py makes them)
+# 3b. The game code can be built on the phone (host/builder.c): Python, the python command and zig go in as
+#     libraries (the only place an app may run programs from), the rest as a packed file (make_toolchain.py makes them)
 TC=$A/toolchain/out
 python3 "$HERE/builder/make_toolchain.py" "$A"      # (~5 s: it holds the recompiler, so always fresh)
 cp "$TC"/lib/*.so "$OUT/zip/lib/arm64-v8a/"
