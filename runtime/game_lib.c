@@ -1,15 +1,15 @@
 /*
  * game_lib.c - find and open the game's code library.
  *
- * The recompiled game (~150K functions, ~150 MB of machine code) is not part of the app:
- * it is made from the player's own dump (recomp.py, then the C compiler) and opened here at
- * start-up with dlopen, the C library's way to load a shared library while the program runs;
- * dlsym then gives the address of a named symbol inside it. The library exports only its
- * tables and an ABI id; the game's functions call back into the runtime (recomp_call_addr,
- * recomp_svc, ...), which the program that opens it provides.
+ * The translated game (~150K functions, ~150 MB of machine code) is not part of the app:
+ * it is made from the player's own game files (recomp.py, then the C compiler) and opened here
+ * at start-up with dlopen, the C library's way to load a library while the program runs;
+ * dlsym then gives the address of something named inside it. The library makes public only its
+ * tables and a version fingerprint; the game's functions call back into the app
+ * (recomp_call_addr, recomp_svc, ...), which provides them.
  *
- * Its name carries the build id of the dump's main (the first 8 bytes in hex, as the log
- * prints them): each game version has its own library, and the dump picks the right one.
+ * Its name carries the build id of the game's main program file (the first 8 bytes in hex, as
+ * the log prints them): each game version has its own library, and the game files pick the right one.
  * 1.1.0's main is the same file as 1.0.1's, so those two share a library.
  *
  * Mods that change the game's code (mods.h) are built into a library of their own, libgame-<id>-<key>.so (the key
@@ -29,9 +29,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* SHA-256 of recomp_runtime.h, set by CMakeLists.txt for the runtime and the game library
- * alike: the generated code is compiled against that header (the CPU struct, the inline
- * helpers), so a library built against another version of it must not run */
+/* A fingerprint (SHA-256) of recomp_runtime.h, set by CMakeLists.txt for the app and the game library
+ * alike: the game code is compiled with that header (the CPU struct, the small helper functions),
+ * so a library built with another version of it must not run */
 #ifndef RECOMP_ABI
 #define RECOMP_ABI "unknown"
 #endif
@@ -53,7 +53,7 @@ RECOMP_EXPORT uint32_t recomp_stick_angle(float x, float y) {
     return (uint32_t)(int64_t)llround(turns * 4294967296.0);
 }
 
-/* The game's functions by host address, to name them in backtraces */
+/* The game's functions by their address in the library, to name them in crash reports */
 static struct { uintptr_t fn; uint64_t addr; } *by_host;
 static uint64_t by_host_count;
 
@@ -79,7 +79,7 @@ static int main_build_id(const char *exefs_dir, char hex[17]) {
 
 int game_lib_build_id(const char *exefs_dir, char id[17]) { return main_build_id(exefs_dir, id); }
 
-/* src -> dst through dst.tmp (a half-copied library is never opened), read-only, with src's
+/* Copy src -> dst by way of dst.tmp (so a half-copied library is never opened), read-only, with src's
  * modification time: a later import with another size or time replaces it */
 static int copy_file(const char *src, const char *dst, const struct stat *st) {
     char tmp[4300];
@@ -99,8 +99,8 @@ static int copy_file(const char *src, const char *dst, const struct stat *st) {
     return -1;
 }
 
-/* Was the library built against this runtime's headers? Its id (game_abi.c) is a plain string in it, so the file is
- * searched rather than loaded; the answer is kept for the file as it is (size, time). */
+/* Was the library built for this version of the app? Its fingerprint (game_abi.c) is plain text in it, so the file
+ * is searched rather than loaded; the answer is remembered for the file as it is (size, time). */
 static char last_features[256];                     /* (abi_matches: the last file's "zlaa-features: ..." line, or "") */
 static int last_wide;                                /* (... it has the Fill Screen sites) */
 static char found_features[256];                     /* (game_lib_find: the features of the library it found) */
@@ -138,7 +138,7 @@ int game_lib_outdated(const char *path) {
     return stat(path, &st) == 0 && !abi_matches(path, &st);
 }
 
-/* The newest library named `name` that fits this runtime among the import folders (import_dir: folders separated by
+/* The newest library named `name` that fits this app among the import folders (import_dir: folders separated by
  * ':', or NULL) and the folder that holds the game files (exefs_dir's parent: a library built on a PC can be copied
  * beside them). 1 = found (path in out, its stat in st), 2 = only outdated ones there, 0 = none. */
 static int find_import(const char *exefs_dir, const char *import_dir, const char *name, char *out, size_t size,

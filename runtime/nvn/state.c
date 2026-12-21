@@ -166,8 +166,8 @@ static void nvnProgramInitialize(CPU *c) { *(Program *)gptr(ARG(0)) = (Program){
 
 /* (program, int count, const NVNshaderData *): each NVNshaderData is {GPU address of the
  * compiled shader, pointer to its control section}. A compiled graphics shader starts with a
- * 0x30-byte NVN header (magic 0x12345678) and then the Maxwell "shader program header", whose
- * first word says which stage it is (bits 10-13). Compute shaders have no program header. */
+ * 0x30-byte NVN header (marker 0x12345678) and then the GPU's own shader header, whose first word
+ * says which kind of shader it is (bits 10-13). Compute shaders have no shader header. */
 static void set_shaders(CPU *c, int stride) {
     Program *p = gptr(ARG(0));
     *p = (Program){ 0 };
@@ -184,7 +184,7 @@ static void set_shaders(CPU *c, int stride) {
         p->code[stage] = code;
         p->control[stage] = control;
         p->stages |= 1u << stage;
-        /* LAA_DUMP_SHADERS=dir: save each shader (code and control section) for offline work */
+        /* LAA_DUMP_SHADERS=dir: save each shader (code and control section) to study without the game */
         const char *dir = getenv("LAA_DUMP_SHADERS");
         if (dir) {
             char path[4096];
@@ -204,7 +204,7 @@ static void set_shaders(CPU *c, int stride) {
 static void nvnProgramSetShaders(CPU *c)    { set_shaders(c, 16); }
 static void nvnProgramSetShadersExt(CPU *c) { set_shaders(c, 24); }   /* NVNshaderDataExt adds a hash */
 
-/* ---- window: the textures the game renders into and presents ---- */
+/* ---- window: the pictures the game draws into and shows ---- */
 
 #define WB ((WindowBuilder *)gptr(ARG(0)))
 static void nvnWindowBuilderSetDevice(CPU *c)  { WB->device = ARG(1); }
@@ -250,7 +250,7 @@ static void nvnWindowSetCrop(CPU *c)             { for (int i = 0; i < 4; i++) W
 static void nvnWindowGetCrop(CPU *c)             { memcpy(gptr(ARG(1)), WIN->crop, 16); }
 
 /* (window or queue+window, sync, int *index) -> NVNwindowAcquireTextureResult (0 = success).
- * Textures are handed out in turn; our presents finish at once, so each is free again. */
+ * The pictures are handed out in turn; ours are shown at once, so each is free again. */
 static uint32_t acquire(Window *w, uint64_t sync, uint64_t index_out) {
     if (sync) *(Sync *)gptr(sync) = (Sync){ .signaled = 1 };   /* (no GPU work to wait for) */
     g_st32(index_out, w->next);

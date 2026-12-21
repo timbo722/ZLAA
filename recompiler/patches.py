@@ -1,10 +1,12 @@
 """
-patches.py - mods' code patches (IPSwitch .pchtxt, IPS/IPS32 .ips) applied to the loaded game before it is translated.
+patches.py - mods' code patches (.pchtxt text patches, .ips binary patches) applied to the loaded game before it is
+translated.
 
-The game's code is translated ahead of time, so a patch that changes instructions (an aspect ratio, a NOP) can only
-work if it is in the code the recompiler reads: recomp.py --patch FILE. The formats are read as the runtime reads data
-patches (runtime/mods.c): offsets are the NSO file's, its 0x100-byte header included, so the module offset is
-offset + offset_shift - 0x100; a .pchtxt names its module with "@nsobid-<build id>", an .ips by its file name.
+The game's code is translated ahead of time, so a patch that changes instructions (an aspect ratio, a "do nothing"
+instruction) only works if it is in the code the recompiler reads: recomp.py --patch FILE. The formats are read as the
+app reads data patches (runtime/mods.c): positions count from the start of the program file, its 0x100-byte header
+included, so the position in memory is offset + offset_shift - 0x100; a .pchtxt names its program file with
+"@nsobid-<build id>", an .ips by its own file name.
 
 code_files() picks a mod's files that change code exactly as mods.c does, and key() names a set of them as mods_code
 does: the game library built with them is libgame-<main id>-<key>.so, and the app looks for that name.
@@ -123,7 +125,7 @@ def _module_for(img, build_id):
 
 
 def apply(img, paths):
-    """Write each patch file's bytes into img (only into its own module, inside the module); a line per file"""
+    """Write each patch file's bytes into img (only into its own program file, inside it); a line per file"""
     report = []
     for path in paths:
         with open(path, "rb") as f:
@@ -153,7 +155,8 @@ def apply(img, paths):
 MODULES = ("rtld", "main", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4", "subsdk5", "subsdk6", "subsdk7",
            "subsdk8", "subsdk9", "sdk")
 
-# "Stable 60fps": two NOPs over the calls that count missed vsyncs; ZLAA keeps 60 fps anyway, so it isn't built in
+# "Stable 60fps": two "do nothing" instructions over the calls that count missed screen refreshes; ZLAA keeps 60 fps
+# anyway, so it isn't built in
 FPS60 = {"AE16F71E002AF8CB": (0x1019608, 0x1019628), "909E904AF78AC1B8": (0x10196D8, 0x10196F8)}
 
 
@@ -168,7 +171,7 @@ class _Header:
 
 
 def headers(exefs_dir):
-    """The modules' NSO headers in exefs_dir (names, build ids, .text, end of .data)"""
+    """The program files' headers in exefs_dir (names, build ids, where the code is, where the data ends)"""
     out = []
     for name in MODULES:
         try:
@@ -189,7 +192,7 @@ def _header_for(hdrs, build_id):
 
 
 def is_code(path, hdrs):
-    """True if the patch file changes code in one of these modules (and isn't the 60 fps patch)"""
+    """True if the patch file changes code in one of these program files (and isn't the 60 fps patch)"""
     try:
         with open(path, "rb") as f:
             raw = f.read()

@@ -1,16 +1,16 @@
 /*
  * buffer.c - GPU access to the game's memory pools.
  *
- * Vertex, index and uniform data live in the game's memory pools, i.e. in guest memory. Each
- * pool gets one VkBuffer covering exactly its guest memory, so draws read the game's data in
- * place, with no copies. A GPU address is then (pool's buffer, offset). Two ways to get there:
- *  - host import (VK_EXT_external_memory_host, desktop): Vulkan uses the guest pages as they
- *    are. We "import" each pool when a draw first needs it.
- *  - fd export (VK_KHR_external_memory_fd, the Thor): Vulkan allocates the memory and gives us
- *    a file descriptor for it. When the game creates a pool, we copy the pool's contents into
- *    that memory and map the fd over the pool's guest pages, so from then on the game's CPU
- *    code and the GPU use the same pages. (On the Thor, the GPU keeps CPU caches coherent and
- *    these pages are as fast for the CPU as ordinary memory: see tools/android/memtest.c.)
+ * The game's vertices, indices and shader constants live in its memory pools, inside the game's
+ * memory. Each pool gets one Vulkan buffer covering exactly that memory, so draws read the game's
+ * data where it is, with no copies. A game address is then (the pool's buffer, an offset). Two ways:
+ *  - importing (VK_EXT_external_memory_host, desktop): Vulkan uses the game's memory pages as they
+ *    are. Each pool is imported when a draw first needs it.
+ *  - exporting (VK_KHR_external_memory_fd, the Thor): Vulkan allocates the memory and gives us a
+ *    file handle for it. When the game creates a pool, we copy the pool's contents into that
+ *    memory and put it over the pool's pages, so from then on the game's CPU code and the GPU use
+ *    the same pages. (On the Thor the GPU keeps the CPU's caches up to date, and these pages are
+ *    as fast for the CPU as ordinary memory: see tools/android/memtest.c.)
  */
 #include "render_internal.h"
 #include "guest_memory.h"
@@ -35,7 +35,7 @@ static Import *imports;
 static int nimports, imports_cap;
 unsigned render_pool_generation;                     /* changes whenever a pool is added or removed */
 unsigned render_pool_removals;                       /* and when one is removed */
-static int last_import = -1;                         /* where render_guest_buffer last found its pool */
+static int last_import = -1;                         /* where render_guest_buffer last found its pool (checked first next time) */
 
 static Import *new_import(void) {
     if (nimports == imports_cap) {
@@ -75,7 +75,7 @@ static int import_pool(uint64_t storage, uint64_t size, Import *out) {
     return 0;
 }
 
-/* Does exported memory need its own allocation per buffer ("dedicated")? Asked once. */
+/* Does exported memory need an allocation of its own for each buffer ("dedicated")? Asked once. */
 static int export_dedicated(void) {
     static int known, dedicated;
     if (!known) {
@@ -92,7 +92,7 @@ static int export_dedicated(void) {
     return dedicated;
 }
 
-/* The pool's Vulkan memory, mapped outside guest memory with the pool's contents copied in (*pages): the slow
+/* The pool's Vulkan memory, set up outside the game's memory with the pool's contents copied in (*pages): the slow
  * part, done without the GPU lock (render_pool_prepare); render_pool_created then puts the pages in place. */
 static int export_prepare(uint64_t storage, uint64_t size, Import *out, void **pages_out) {
     uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
@@ -108,8 +108,8 @@ static int export_prepare(uint64_t storage, uint64_t size, Import *out, void **p
     VK_CHECK(vkCreateBuffer(vk.device, &bi, NULL, &out->buffer));
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(vk.device, out->buffer, &req);
-    /* Prefer a type Vulkan itself calls CPU-visible and coherent; on the Thor every exportable
-     * type maps through the fd alike (memtest), so any will do otherwise. */
+    /* Prefer a memory type Vulkan says the CPU can see and keeps up to date; on the Thor every
+     * exportable type behaves alike (memtest), so any will do otherwise. */
     uint32_t type = (uint32_t)__builtin_ctz(req.memoryTypeBits);
     VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     for (uint32_t i = 0; i < vk.memory_props.memoryTypeCount; i++)
@@ -133,8 +133,8 @@ static int export_prepare(uint64_t storage, uint64_t size, Import *out, void **p
                                 .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
     int fd = -1;
     VK_CHECK(vkGetMemoryFdKHR(vk.device, &gi, &fd));
-    /* Map the new memory outside guest memory and copy the pool's contents in (render_pool_created puts those
-     * pages where the pool is). The mapping keeps the memory referenced; the fd isn't needed. */
+    /* Put the new memory outside the game's memory and copy the pool's contents in (render_pool_created puts those
+     * pages where the pool is). Keeping it there keeps the memory alive; the file handle isn't needed. */
     void *pages = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (pages != MAP_FAILED) {
@@ -150,10 +150,10 @@ static int export_prepare(uint64_t storage, uint64_t size, Import *out, void **p
     return -1;
 }
 
-/* Pools change on the game's worker threads (the map streams in and out) while the main thread records frames
- * under the GPU lock. Making or dropping a pool's Vulkan memory and copying the pool (up to 258 MB: a 63 ms
- * copy held the lock and stalled a frame by 60 ms each time Link went into a house) needs no lock: it is done
- * first (render_pool_prepare, render_pool_copy_out), and only the quick part under the lock. */
+/* Pools change on the game's helper threads (parts of the map are loaded and dropped as Link moves) while the main
+ * thread records frames holding the GPU lock. Making or dropping a pool's Vulkan memory and copying the pool (up to
+ * 258 MB: a 63 ms copy held the lock and held up a frame by 60 ms each time Link went into a house) needs no lock: it
+ * is done first (render_pool_prepare, render_pool_copy_out), and only the quick part with the lock held. */
 typedef struct { Import im; void *pages; } Prepared;
 
 void *render_pool_prepare(uint64_t storage, uint64_t size) {          /* (no GPU lock) */
@@ -188,17 +188,17 @@ void render_pool_created(uint64_t storage, uint64_t size, void *prepared) {   /*
     free(p);
 }
 
-/* A finalized pool's buffer and memory, freed once the GPU is past the last submission that may
+/* A freed pool's buffer and memory, released once the GPU is past the last batch of work that may
  * use them (render_pools_reap). Waiting for the GPU right there (render_flush) took up to a frame
- * while holding the GPU lock: the game frees pools on its worker threads as the map streams, and
- * each one stalled the main thread's frame (most slow frames while walking). The game itself only
- * finalizes a pool its GPU work is done with (NVN's rule); what still refers to it is ours: work
- * recorded or in flight. */
+ * while holding the GPU lock: the game frees pools on its helper threads as parts of the map are
+ * dropped, and each one held up the main thread's frame (most slow frames while walking). The game
+ * only frees a pool its own GPU work is done with (NVN's rule); what may still use it is ours:
+ * work recorded, or sent and not yet finished. */
 #define GRAVES 256
 static struct { VkBuffer buffer; VkDeviceMemory memory; uint64_t serial; } graves[GRAVES];
 static int ngraves;
 
-void render_pools_reap(void) {                       /* (under the GPU lock: at present and pool changes) */
+void render_pools_reap(void) {                       /* (with the GPU lock held: once a frame and when pools change) */
     for (int i = 0; i < ngraves;) {
         if (!render_serial_done(graves[i].serial)) { i++; continue; }
         vkDestroyBuffer(vk.device, graves[i].buffer, NULL);
@@ -217,8 +217,8 @@ int render_pool_exported(uint64_t storage, uint64_t size) {           /* (under 
     return vk.fd_export && find_import(storage, size) >= 0;
 }
 
-/* The game keeps its memory and what's in it: a copy in ordinary pages, which take the guest addresses over in
- * render_pool_destroyed (the GPU keeps using the Vulkan memory until it is freed). (No GPU lock: the game finalizes
+/* The game keeps its memory and what's in it: a copy in ordinary pages, which take over the game's addresses in
+ * render_pool_destroyed (the GPU keeps using the Vulkan memory until it is freed). (No GPU lock: the game only frees
  * a pool nothing of its own uses any more, and the pool stays in our table until then.) */
 void *render_pool_copy_out(uint64_t storage, uint64_t size) {
     void *pages = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -257,7 +257,7 @@ uint64_t render_guest_device_address(uint64_t address) {
 int render_guest_buffer(uint64_t address, VkBuffer *buffer, VkDeviceSize *offset) {
     if (!(vk.host_import || vk.fd_export) || !address) return -1;
     if (last_import >= 0 && last_import < nimports && address - imports[last_import].storage < imports[last_import].size) {
-        *buffer = imports[last_import].buffer;     /* (almost always: no pool search, no lock) */
+        *buffer = imports[last_import].buffer;     /* (almost always the same pool as last time: no search, no lock) */
         *offset = address - imports[last_import].storage;
         return 0;
     }

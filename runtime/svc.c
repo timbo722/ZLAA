@@ -1,10 +1,10 @@
 /*
- * svc.c - the SVCs (system calls) the game makes, answered in C.
+ * svc.c - the kernel calls (SVCs) the game makes, answered in C.
  *
- * The recompiled SVC instruction calls recomp_svc(c, pc, number). Arguments arrive in
- * X0..X7 as on hardware; the result code goes back in W0 and outputs in X1, X2...
- * Calling conventions: switchbrew.org/wiki/SVC. Each one we haven't written yet stops
- * the program with a message, so it's obvious what to implement next.
+ * The translated SVC instruction calls recomp_svc(c, pc, number). Arguments arrive in
+ * X0..X7 as on a real Switch; the result code goes back in W0 and outputs in X1, X2...
+ * What each call takes: switchbrew.org/wiki/SVC. A call we haven't written yet stops
+ * the program with a message, so it's obvious what to write next.
  */
 #include "kernel.h"
 #include "guest_memory.h"
@@ -34,8 +34,8 @@ static void svc_set_heap_size(CPU *c) {
     ret(c, R_SUCCESS);
 }
 
-/* 0x03 SetMemoryAttribute(addr, size, mask, value): e.g. mark memory uncached for the GPU.
- * Our "GPU" shares the host's cache-coherent memory, so there is nothing to change. */
+/* 0x03 SetMemoryAttribute(addr, size, mask, value): e.g. mark memory as not cached, for the GPU.
+ * Here the GPU's view of memory is kept up to date anyway, so there is nothing to change. */
 static void svc_set_memory_attribute(CPU *c) {
     uint64_t addr = c->x[0], size = c->x[1];
     if ((addr | size) & (GUEST_PAGE - 1) || size == 0) { ret(c, R_INVALID_ADDRESS); return; }
@@ -57,14 +57,14 @@ static int range_state(uint64_t addr, uint64_t size, int *perm) {
     return first;
 }
 
-/* 0x04 MapMemory(dst, src, size): make heap memory (or a module's static data) appear at
- * dst, in the stack or alias region; e.g. for a thread stack. The source keeps its state
+/* 0x04 MapMemory(dst, src, size): make heap memory (or a program file's data) appear at
+ * dst as well, in the stack or alias region; e.g. for a thread's stack. The source keeps its state
  * but can't be used until it's unmapped. */
 static void svc_map_memory(CPU *c) {
     uint64_t dst = c->x[0], src = c->x[1], size = c->x[2];
     if ((dst | src | size) & (GUEST_PAGE - 1) || size == 0) { ret(c, R_INVALID_ADDRESS); return; }
     int perm, state = range_state(src, size, &perm);
-    int src_state = state;   /* memory the kernel lets you alias: heap and module data */
+    int src_state = state;   /* memory the kernel lets the game show at a second address: heap and program files' data */
     if ((state != MEM_HEAP && state != MEM_CODE_DATA) || perm != PERM_RW) { ret(c, R_INVALID_CURRENT_MEM); return; }
     if (range_state(dst, size, &perm) != MEM_FREE) { ret(c, R_INVALID_CURRENT_MEM); return; }
     int dst_state = dst >= STACK_BASE && dst < STACK_BASE + STACK_SIZE ? MEM_STACK : MEM_ALIAS;
@@ -92,7 +92,7 @@ static void svc_unmap_memory(CPU *c) {
     ret(c, R_SUCCESS);
 }
 
-/* 0x06 QueryMemory(MemoryInfo *out, -, addr) -> page info */
+/* 0x06 QueryMemory(MemoryInfo *out, -, addr): what the memory at addr is */
 static void svc_query_memory(CPU *c) {
     uint64_t out = c->x[0], base, size;
     int state, perm;
@@ -187,7 +187,7 @@ static void svc_connect_to_named_port(CPU *c) {
     c->x[1] = h;
 }
 
-/* 0x21 SendSyncRequest(session): the message is in this thread's TLS */
+/* 0x21 SendSyncRequest(session): the message is in this thread's own area */
 static void svc_send_sync_request(CPU *c) {
     ret(c, ipc_send_sync_request(c, (uint32_t)c->x[0], kthread_current()->tls));
 }

@@ -1,15 +1,15 @@
 /*
- * romfs.c - build a RomFS image's tables from a folder; serve reads from the files.
+ * romfs.c - build the index of the game's data block (RomFS) from a folder; read files when asked.
  *
- * Image layout we produce (all offsets are in the header):
- *   0x000  header (0x50 bytes: ten u64 offsets/sizes), zero-padded to 0x200
- *          directory hash table, directory entries, file hash table, file entries
- *          file data (each file 16-byte aligned), read from the host files on demand
+ * The block we present (every position is in the header):
+ *   0x000  header (0x50 bytes: ten 64-bit positions and sizes), zeros up to 0x200
+ *          folder lookup table, folder entries, file lookup table, file entries
+ *          the files' data (each starting at a multiple of 16), read from the real files when asked
  *
- * Directory entry: parent, next sibling, first child dir, first child file, next in hash
- * chain, name length (all u32 byte offsets into the directory table; ~0 = none), name.
- * File entry: parent, next sibling, u64 data offset, u64 size, next in hash chain,
- * name length, name. Names are padded to 4 bytes. The root directory is at offset 0.
+ * Folder entry: parent, next folder beside it, first folder inside, first file inside, next with
+ * the same lookup slot, name length (all 32-bit positions in the folder table; ~0 = none), name.
+ * File entry: parent, next file beside it, 64-bit data position, 64-bit size, next with the same
+ * lookup slot, name length, name. Names are padded to 4 bytes. The top folder is at position 0.
  */
 #define _DEFAULT_SOURCE
 #include "romfs.h"
@@ -132,7 +132,7 @@ static uint32_t name_hash(uint32_t parent, const char *name) {
     return h;
 }
 
-/* How many hash buckets the official tools use for n entries (n, nudged to avoid small factors) */
+/* How many lookup slots the official tools use for n entries (n, nudged to avoid small factors) */
 static uint32_t bucket_count(uint32_t n) {
     if (n < 3) return 3;
     if (n < 19) return n | 1;
@@ -199,7 +199,7 @@ int romfs_open_layers(const char *host_dir, const char *const *mods, int nmods, 
         put32(e + 0x04, d->next_sibling < 0 ? NONE : dirs[d->next_sibling].off);
         put32(e + 0x08, d->first_dir < 0 ? NONE : dirs[d->first_dir].off);
         put32(e + 0x0C, d->first_file < 0 ? NONE : files[d->first_file].off);
-        memcpy(meta + e + 0x10, meta + dir_hash_off + 4 * b, 4);    /* chain: next = old bucket head */
+        memcpy(meta + e + 0x10, meta + dir_hash_off + 4 * b, 4);    /* this entry goes first in its slot; it points at the one that was first */
         put32(dir_hash_off + 4 * b, d->off);
         put32(e + 0x14, len);
         memcpy(meta + e + 0x18, d->name, len);
@@ -225,7 +225,7 @@ int romfs_open_layers(const char *host_dir, const char *const *mods, int nmods, 
 
 uint64_t romfs_size(void) { return image_size; }
 
-/* A few open host files, so reading a big file in pieces doesn't reopen it every time */
+/* A few open files, so reading a big file in pieces doesn't reopen it every time */
 #define FD_CACHE 32
 static struct { int file, fd; uint64_t last_use; } fd_cache[FD_CACHE];
 static uint64_t use_counter;
@@ -266,7 +266,7 @@ int romfs_read(uint64_t offset, void *dst, uint64_t size) {
             out += n; offset += n; size -= n;
             continue;
         }
-        /* binary search: the last file starting at or before this offset */
+        /* search by halving: the last file starting at or before this position */
         uint64_t d = offset - data_start;
         int lo = 0, hi = nfiles;
         while (lo < hi) {
@@ -285,7 +285,7 @@ int romfs_read(uint64_t offset, void *dst, uint64_t size) {
                 if (r <= 0) { perror(files[f].host_path); return -1; }
                 done += (uint64_t)r;
             }
-        } else {                                         /* alignment padding between files */
+        } else {                                         /* the zeros between files */
             uint64_t next = f + 1 < nfiles ? files[f + 1].data_off : image_size - data_start;
             n = next - d < size ? next - d : size;
             memset(out, 0, n);
