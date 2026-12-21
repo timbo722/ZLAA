@@ -1,7 +1,8 @@
 #!/bin/bash
 # flicker.sh <tag> [KEY=VALUE...]: walk through the tall grass east of the house in Mabe Village (testsave), every
 # frame 2600-2700 captured, and measure the flicker (flicker_energy.py). Standing still in grass measures ~0.35;
-# walking ~2.5 (2026-10-31). Options that change shaders need a second run (cold pipelines skip draws).
+# walking ~2.5 (2026-10-31). Options that change shaders need a second run: in the first, shaders not yet compiled
+# leave things out of the picture.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S; tag=$1; shift
 

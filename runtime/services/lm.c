@@ -1,13 +1,13 @@
 /*
- * lm.c - "lm", the log manager: where the game's own log messages go (nn::diag).
+ * lm.c - "lm", the Switch's log service: where the game's own debug messages go.
  * We print the text of each message. switchbrew.org/wiki/Log_services
  */
 #include "services.h"
 #include "guest_memory.h"
 #include <stdio.h>
 
-/* A log packet: a 0x18-byte header, then chunks of (key, length, data), where key and
- * length are ULEB128 numbers (7 bits per byte, high bit = "more bytes follow"). */
+/* A log message: a 0x18-byte header, then pieces of (key, length, data), where key and length
+ * are numbers written 7 bits per byte (the top bit of a byte means "more bytes follow"). */
 enum { LOG_TEXT = 2, LOG_LINE = 3, LOG_FILE = 4, LOG_FUNCTION = 5 };
 
 static uint64_t uleb(const uint8_t *p, uint64_t n, uint64_t *at) {

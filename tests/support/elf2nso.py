@@ -40,7 +40,7 @@ def main(src, dst):
 
     header = bytearray(0x100)
     header[0:4] = b"NSO0"
-    struct.pack_into("<I", header, 0x0C, 0b111111)   # all segments compressed + hash-checked
+    struct.pack_into("<I", header, 0x0C, 0b111111)   # all parts compressed and checked
     body = bytearray()
     offset = 0x100
     for idx, (vaddr, raw, _) in enumerate(segs):

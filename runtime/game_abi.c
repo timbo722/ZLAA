@@ -1,6 +1,6 @@
 /*
- * game_abi.c - built into the game library (not the runtime): which recomp_runtime.h the
- * generated code was compiled against. game_lib.c refuses a library whose id isn't its own.
+ * game_abi.c - built into the game library (not the app): a fingerprint of the recomp_runtime.h the game code
+ * was compiled with. The app (game_lib.c) won't load a game library made for a different version of that file.
  */
 #include "recomp_runtime.h"
 

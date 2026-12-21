@@ -1,11 +1,11 @@
 /*
- * nvn.c - NVN, the Switch's graphics API, implemented on the host.
+ * nvn.c - NVN, the Switch's graphics library, written by us (drawing with Vulkan).
  *
- * The game never links to NVN functions directly. It calls nvnBootstrapLoader (exported by
- * the sdk module) to get nvnDeviceGetProcAddress, then looks up every NVN function by name
+ * The game never calls NVN's functions directly. It calls nvnBootstrapLoader (in the sdk
+ * program file) to get nvnDeviceGetProcAddress, then looks up every NVN function by name
  * and calls it through a pointer. We replace nvnBootstrapLoader, so every name the game asks
- * for resolves to one of our C functions (hle.c gives each a fake guest address). The real
- * NVN driver in the sdk module is then never used, and neither is the null GPU behind nvdrv.
+ * for leads to one of our C functions (hle.c gives each a made-up game address). The Switch's
+ * own NVN driver in the sdk file is then never used, and neither is the GPU code behind nvdrv.
  */
 #include "nvn.h"
 #include <stdio.h>
@@ -14,7 +14,7 @@
 
 int nvn_trace;
 
-/* name -> implementation; names not listed stop the program when the game calls them */
+/* name -> our function; names not listed stop the program when the game calls them */
 static const NvnEntry *const tables[] = {
     nvn_device_functions, nvn_memory_functions, nvn_texture_functions,
     nvn_state_functions, nvn_command_functions, NULL,
@@ -54,7 +54,7 @@ static void bootstrap_loader(CPU *c) {
 }
 
 void nvn_init(void) {
-    nvn_trace = getenv("LAA_TRACE_NVN") ? atoi(getenv("LAA_TRACE_NVN")) : 0;   /* 1 calls, 2 + commands */
+    nvn_trace = getenv("LAA_TRACE_NVN") ? atoi(getenv("LAA_TRACE_NVN")) : 0;   /* LAA_TRACE_NVN: 1 = log the calls, 2 = the drawing commands too */
     hle_trace = nvn_trace;
     hle_replace_symbol("nvnBootstrapLoader", bootstrap_loader);
 }

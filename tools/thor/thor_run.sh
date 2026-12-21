@@ -21,8 +21,8 @@ $W shell "rm -f $A/shots/*"
 $W push "$(xa env/laa_env.txt)" $A/env.txt > /dev/null
 $W shell "rm -f $A/log.txt"   # (a log left by the last run could end the wait below at once)
 $W logcat -c
-TIS=/sys/devices/system/cpu/cpu7/cpufreq/stats/time_in_state   # (the prime core's time per clock: the governor
-tis_a=$($W shell cat $TIS | tr -d "\r")                #  varies it between sessions, and ms per frame with it)
+TIS=/sys/devices/system/cpu/cpu7/cpufreq/stats/time_in_state   # (the fastest core's time at each clock: Android
+tis_a=$($W shell cat $TIS | tr -d "\r")                #  changes it between sessions, and ms per frame with it)
 $W shell am start -n io.github.zlaa/.ZLAAActivity > /dev/null
 until=$(( (${UNTIL:-3600} + 299) / 300 * 300 ))
 # until frame UNTIL (rounded up to a multiple of 300: "frame N presented" is logged every 300), the app dies, or
@@ -34,8 +34,8 @@ for i in $(seq $(( ${MAXSEC:-360} / 5 ))); do
   [ "$($W shell "grep -c 'host backtrace' $A/log.txt" | tr -d "\r")" != "0" ] && { echo CRASHED; break; }
   [ -z "$($W shell pidof io.github.zlaa | tr -d "\r")" ] && { echo "APP EXITED"; break; }
 done
-# Home first (the app saves its pipeline cache when it goes to the background, as when a player leaves it; a force-stop
-# alone lost the pipelines made in the last minute: the full cache is written at most once a minute while playing)
+# Home first (the app saves its compiled shaders when it goes to the background, as when a player leaves it; a force-stop
+# alone lost the shaders compiled in the last minute: they are written out at most once a minute while playing)
 [ -n "$($W shell pidof io.github.zlaa | tr -d "\r")" ] && { $W shell input keyevent KEYCODE_HOME; sleep 4; }
 tis_b=$($W shell cat $TIS | tr -d "\r")
 $W pull $A/log.txt "$(xa transfer/laa_log.txt)" > /dev/null

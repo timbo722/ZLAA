@@ -14,7 +14,7 @@ import java.io.FileNotFoundException;
 /**
  * LogProvider - hands the app's logs to the app the player shares them with (Settings > About > Share Log):
  * content://io.github.zlaa.logs/<name>, read-only, only the files named in FILES, and only to an app the share
- * granted it to (the provider isn't exported). Android's own FileProvider is in AndroidX, which this app doesn't use.
+ * granted it to (no other app can ask for it). Android's own FileProvider is in AndroidX, a library this app doesn't use.
  */
 public class LogProvider extends ContentProvider {
     static final String AUTHORITY = "io.github.zlaa.logs";

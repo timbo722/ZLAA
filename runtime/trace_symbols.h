@@ -1,5 +1,6 @@
 /*
- * trace_symbols.h - LAA_TRACE_SYMBOLS: log calls to guest functions by symbol name (debugging).
+ * trace_symbols.h - LAA_TRACE_SYMBOLS: log every call to chosen game functions, named as in the game's symbol table
+ * (for debugging).
  */
 #ifndef TRACE_SYMBOLS_H
 #define TRACE_SYMBOLS_H

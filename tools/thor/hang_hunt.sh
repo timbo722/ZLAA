@@ -1,8 +1,8 @@
 #!/bin/bash
 # hang_hunt.sh <save folder> <max runs> [KEY=VALUE...]: load the save in the app folder's <save folder> by script
 # (SCRIPT as thor_run.sh; default: load the save) again and again, each run from a fresh copy of the save
-# (<save folder>.orig, made on the first run), with the GPU watch on, until a submission never finishes (a GPU
-# hang); then that run's log is kept as hang<run>.txt with the kernel's report if it can be read.
+# (<save folder>.orig, made on the first run), with the GPU watch on, until a batch of GPU work never finishes (the
+# GPU froze); then that run's log is kept as hang<run>.txt with the kernel's report if it can be read.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S
 save=$1; n=$2; shift 2

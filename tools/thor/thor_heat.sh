@@ -1,6 +1,7 @@
 #!/bin/bash
-# thor_heat.sh <out prefix> [KEY=VALUE...]: thor_run (stand in Mabe Village), and from frame 1800 for 30 s every 2 s:
-# GPU busy % / clock, CPU clocks (little/mid/prime), hottest CPU and GPU zones, battery current; then top -H once.
+# thor_heat.sh <out prefix> [KEY=VALUE...]: a thor_run.sh run (standing in Mabe Village), and from frame 1800, every 2 s
+# for 30 s: how busy the GPU is and its clock, the clocks of the three kinds of CPU core (small, middle, fastest), the
+# hottest CPU and GPU temperatures, the battery current; then the busiest threads once (top -H).
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S; out=$1; shift
 ( sleep 15; for i in $(seq 600); do

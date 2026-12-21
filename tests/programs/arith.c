@@ -1,7 +1,7 @@
 /* Arithmetic, multiply/divide, comparisons and flags.
  * Rules for every test program: every test_* takes (uint64_t, uint64_t) and returns
- * uint64_t, and the code must be free of undefined behaviour (guard division by zero,
- * mask shift amounts, bound loops), because native x86 and ARM64 handle UB differently. */
+ * uint64_t, and the code must avoid anything C leaves undefined (division by zero, shifts by too
+ * much, endless loops), because a PC's CPU and an ARM64 CPU can do different things there. */
 #include <stdint.h>
 
 uint64_t test_add_sub(uint64_t a, uint64_t b) {

@@ -1,7 +1,7 @@
 /*
- * services.h - the OS services we provide (one file each in this folder).
- * Each service is a ServiceType with a dispatch function: switch on call->cmd, read the
- * arguments, write the reply. Command lists: switchbrew.org/wiki/Services_API.
+ * services.h - the Switch system services the game talks to (one file each in this folder).
+ * Each service is a ServiceType with a function that answers commands: a switch on call->cmd that
+ * reads the arguments and writes the reply. Command lists: switchbrew.org/wiki/Services_API.
  */
 #ifndef SERVICES_H
 #define SERVICES_H
@@ -28,19 +28,19 @@ ServiceObject *service_set_create(void);
 ServiceObject *service_set_sys_create(void);
 ServiceObject *service_hid_create(void);
 ServiceObject *service_vi_create(void);
-/* vsyncs signalled so far; waiting (at most 100 ms) until that many have been */
+/* how many screen refreshes (vsyncs) have been signalled; waiting (at most 100 ms) until that many have been */
 uint64_t vi_vsync_count(void);
 void vi_wait_vsync_count(uint64_t target);
 ServiceObject *service_pl_create(void);
 ServiceObject *service_audren_create(void);
 ServiceObject *service_audout_create(void);
 
-/* Look up a service by the name the game gives sm ("fsp-srv", "hid", ...). Services we
- * haven't written yet still open fine, and stop the program on their first command. */
+/* Look up a service by the name the game asks for ("fsp-srv", "hid", ...). Services we
+ * haven't written yet still open, and stop the program on their first command. */
 ServiceObject *service_open(const char *name);
 
 const char *set_language_name(void); /* set.c: the console's language code ("en-US", LAA_LANGUAGE) */
 int applet_handheld(void);          /* applet.c: are we a handheld (1280x720) Switch? */
-void hid_connect_controllers(void); /* hid.c: (re)connect player 1 / handheld, as the controller applet does */
+void hid_connect_controllers(void); /* hid.c: (re)connect player 1 / handheld, as the Switch's "choose your controller" screen does */
 
 #endif

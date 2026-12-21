@@ -1,7 +1,7 @@
 /*
  * touch.h - on-screen controls, for phones without a controller: a d-pad (or a stick) on the left, A B X Y on the
- * right, the shoulder buttons in the top corners, - and + with ZLAA's menu between them at the top. The host hands it
- * the screen's fingers (main.c); it gives the buttons and the stick they hold (touch_input, merged with the
+ * right, the shoulder buttons in the top corners, - and + with ZLAA's menu between them at the top. main.c hands it
+ * the fingers on the screen; it gives back the buttons and the stick they hold (touch_input, added to the
  * controller's) and what to draw (touch_view, render.c).
  *
  * Settings (environment variables, from the menu):
@@ -32,8 +32,8 @@ void touch_controller_used(void);
 void touch_controller_present(int present);
 /* All fingers lifted, nothing held, the settings read again (the pause menu opened, the app went to the background) */
 void touch_release(void);
-/* What the fingers hold: buttons OR'ed into s, the stick replacing s's left stick while it is held (nothing while
- * editing) */
+/* What the fingers hold: their buttons added to s, and the on-screen stick replacing s's left stick while it is held
+ * (nothing while editing) */
 void touch_input(InputState *s);
 
 /* Editing the layout: every control shown; a finger selects and drags the one it touches; a toolbar in the middle:
@@ -58,7 +58,7 @@ typedef struct {
     int dpad_r, arm_w, wide_w;                             /* (the d-pad: middle to an arm's end, an arm's width;
                                                               the editor's wide buttons' width) */
     float scale[TS_COUNT];                                 /* each sprite's size, times the above (the player's) */
-    float opacity;                                         /* 0.2..1: the sprites' alpha, times this */
+    float opacity;                                         /* 0.2..1: how solid the pictures are drawn */
 } TouchView;
 /* 0 if the controls are hidden; else 1 and v filled */
 int touch_view(int w, int h, TouchView *v);

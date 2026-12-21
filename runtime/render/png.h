@@ -1,5 +1,5 @@
 /*
- * png.h - minimal PNG writer (uncompressed), for screenshots.
+ * png.h - a very small PNG writer (no compression), for screenshots.
  */
 #ifndef PNG_H
 #define PNG_H

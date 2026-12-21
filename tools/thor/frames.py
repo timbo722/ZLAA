@@ -1,4 +1,5 @@
-# frames.py <log>: per frame (present to present) from LAA_TRACE_SYNC lines: submissions, GPU waits, main-thread waits
+# frames.py <log>: for each frame (from one shown picture to the next), from LAA_TRACE_SYNC lines: work sent to the
+# GPU, waits for the GPU, and waits on the game's main thread
 import re, sys
 ev = []
 for line in open(sys.argv[1], errors='replace'):

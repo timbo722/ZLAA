@@ -1,8 +1,8 @@
 /*
- * pylaunch.c - the python command, for the on-device build of the game code (runtime/builder.c runs it).
- * Android runs programs only from the app's native-library folder, which holds only lib*.so files: so this is
- * built as libpylaunch.so, an executable linked against the official Python for Android (libpython3.x.so, beside
- * it); the standard library comes from PYTHONHOME (extracted from the APK's assets).
+ * pylaunch.c - the "python" program used when the phone builds the game code (host/builder.c runs it).
+ * Android only lets an app run programs from its library folder, and that folder only holds files named lib*.so.
+ * So this program is packed as libpylaunch.so: a small launcher that uses the official Python for Android
+ * (libpython3.x.so, next to it). Python's standard library is unpacked from the APK into the folder PYTHONHOME names.
  */
 #include <Python.h>
 

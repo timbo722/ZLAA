@@ -1,6 +1,6 @@
-; ui.vert.spvasm - the menu's vertices (runtime/ui: RmlUi geometry). Push constants: a 4x4 transform (column-major,
-; pixels -> clip space, with RmlUi's own transform folded in) and a translation in pixels.
-; position = transform * (pos + translation, 0, 1); color (premultiplied) and texture coordinate passed on.
+; ui.vert.spvasm - the corners of the menus' shapes (runtime/ui). Passed with each draw: a 4x4 matrix (from pixels to
+; Vulkan's -1..1 screen coordinates, with the menu library's own movement or rotation included) and a shift in pixels.
+; position = matrix * (corner + shift, 0, 1); the colour and the picture coordinate are passed on unchanged.
                OpCapability Shader
                OpMemoryModel Logical GLSL450
                OpEntryPoint Vertex %main "main" %in_pos %in_color %in_uv %out_pos %out_color %out_uv

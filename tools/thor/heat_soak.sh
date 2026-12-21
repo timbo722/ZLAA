@@ -1,7 +1,8 @@
 #!/bin/bash
 # heat_soak.sh <tag> <minutes> [KEY=VALUE...]: the village walk (walk.txt's moves, repeated) for <minutes> after the
-# save loads (test save); every 5 s: GPU busy % and clock, CPU clocks (little/mid/prime), hottest CPU and GPU zone,
-# board (xo-therm), battery current. Then the frame stats. Output: $S/soak_<tag>.txt (samples) + soak_<tag>.log.
+# save loads (test save); every 5 s: how busy the GPU is and its clock, the clocks of the three kinds of CPU core
+# (small, middle, fastest), the hottest CPU and GPU temperatures, the board's temperature, the battery current. Then
+# the frame timings. Output: $S/soak_<tag>.txt (samples) + soak_<tag>.log.
 # Report: soak_report.py soak_<tag>.txt soak_<tag>.log. Start it with the Thor cool (it prints the temps first).
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S; tag=$1; mins=$2; shift 2

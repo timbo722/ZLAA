@@ -47,7 +47,7 @@ def general_standard(unihan):
 COMMON = set(range(0x20, 0x7F)) | set(range(0xA0, 0x180)) \
     | set(range(0x2000, 0x2070)) | set(range(0x2190, 0x2200)) | set(range(0x2460, 0x2500)) \
     | set(range(0x25A0, 0x2700)) | set(range(0x3000, 0x3100)) | set(range(0xFF00, 0xFFF0))
-# (U+25A1, the white square, must be there: the game puts it in its glyph cache at startup)
+# (U+25A1, the white square, must be there: the game draws it ahead at start-up, and crashes without it)
 
 
 def main():
@@ -63,9 +63,9 @@ def main():
         font = instancer.instantiateVariableFont(TTFont(os.path.join(src, "NotoSans%s.ttf" % name)), {"wght": 400})
         options = subset.Options()
         options.name_IDs = ["*"]                     # keep the names (family, copyright, license)
-        options.layout_features = ["*"]              # (vertical forms, locl: small, and the game may use them)
+        options.layout_features = ["*"]              # (the fonts' extra shapes, e.g. for vertical text: small, and the game may use them)
         options.notdef_outline = True
-        options.hinting = False                      # (the game's engine hints by itself: SetAutoHint)
+        options.hinting = False                      # (the game's font engine sharpens small text by itself)
         sub = subset.Subsetter(options)
         sub.populate(unicodes=sorted(chars | COMMON))
         sub.subset(font)

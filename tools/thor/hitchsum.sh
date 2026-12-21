@@ -1,8 +1,8 @@
 #!/bin/bash
-# hitchsum.sh log...: a summary of LAA_HITCH_LOG=1 runs (thor_run.sh logs): frames over 20 ms and over 33 ms, draws
-# skipped while their pipelines were made, and the main thread's waits for them; split into start-up (frames before
-# 1500), the save loading (1500-1899) and play (1900 on), as thor_run's default script loads File 2 at ~1600.
-# Pipelines made to warm up shaders (pipeline.c) and their CPU time below each.
+# hitchsum.sh log...: a summary of LAA_HITCH_LOG=1 runs (thor_run.sh logs): frames over 20 ms and over 33 ms, things
+# left out of the picture while their shaders were still being compiled, and how long the game waited for those;
+# split into start-up (frames before 1500), the save loading (1500-1899) and play (1900 on), as thor_run's default
+# script loads File 2 at about frame 1600. Below each: the shaders compiled early to save time later, and their CPU time.
 for f in "$@"; do
   grep '^hitch:' "$f" | awk -v f="$(basename "$f" .txt)" '
     { fr = $3; ms = $4 + 0; sk = 0; w = 0

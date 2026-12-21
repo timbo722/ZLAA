@@ -6,9 +6,10 @@
  *
  * A file holds cheats for one game version (main's build id). ZLAA's own (res/cheats/<build id>.txt) and the player's
  * (LAA_CHEATS_DIR/<build id>/ *.txt files, added in Settings > Cheats) are listed together; the ones that are on run once a
- * frame, at each present. A "{name}" section is a master code: it runs before the others whenever any cheat is on.
+ * frame, as each picture is shown. A "{name}" section is a master code: it runs before the others whenever any cheat
+ * is on.
  * Cheats that write into the game's code (most "on/off" patches of instructions) can't change it while it runs (it is
- * translated ahead of time). Those made only of fixed writes (0TMR00AA... stores) are code cheats: the ones that are
+ * translated ahead of time). Those made only of fixed writes (type-0 lines: 0TMR00AA...) are code cheats: the ones that are
  * on are written as patch files (<cheats folder>/.code/<build id>/ *.pchtxt) that Build Game builds into the game code,
  * as a code mod's (mods.c mods_code); their other writes run as usual. Others that write code are turned off.
  */
@@ -37,9 +38,9 @@ typedef struct {
 
 /* The player's cheat files: LAA_CHEATS_DIR (Android: <app folder>/cheats; desktop: ~/.local/share/ZLAA/cheats) */
 const char *cheats_folder(void);
-/* Reads the cheats for the game files in exefs_dir: ZLAA's (<LAA_RES_DIR>/cheats/<id>.txt, through read_res: a
- * malloc'd, 0-terminated copy of a resource file, or NULL) and the player's (<cheats folder>/<id>/ *.txt), then
- * LAA_CHEATS. Again for the same game files: nothing to do unless force. The number of cheats. */
+/* Reads the cheats for the game files in exefs_dir: ZLAA's (<LAA_RES_DIR>/cheats/<id>.txt, through read_res, which
+ * returns a copy of one of the app's own files, or NULL) and the player's (<cheats folder>/<id>/ *.txt), then
+ * LAA_CHEATS. Called again for the same game files, it does nothing unless force. The number of cheats. */
 typedef char *(*CheatsReadFn)(const char *path);
 int cheats_load(const char *exefs_dir, CheatsReadFn read_res, int force);
 const char *cheats_build_id(void);       /* the game version loaded ("" if none) */
@@ -61,8 +62,8 @@ void cheats_code_folder(const char *build_id, char *out, size_t size);
 /* The game code that runs has the code cheats that are on built in (game_lib.c chose the library with them) */
 void cheats_set_code_built_in(int yes);
 
-/* Runs the cheats that are on (nvn_present, once a frame, with the game running): main_base = the main module's
- * address; buttons = the held buttons (NpadButton bits, sticks' directions included) */
+/* Runs the cheats that are on (from nvn_present, once a frame, with the game running): main_base = where the game's
+ * main program file is in memory; buttons = the buttons held (input.h's bits, the sticks' directions included) */
 void cheats_run(uint64_t main_base, uint64_t buttons);
 
 #ifdef __cplusplus

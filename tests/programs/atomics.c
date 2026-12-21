@@ -25,7 +25,7 @@ uint64_t test_atomic_cas(uint64_t a, uint64_t b) {
     uint32_t e32 = (b & 2) ? g32 : (uint32_t)b;
     int ok32 = __atomic_compare_exchange_n(&g32, &e32, (uint32_t)a, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     uint16_t e16 = g16;
-    while (!__atomic_compare_exchange_n(&g16, &e16, (uint16_t)(e16 * 3 + 1), 1,   /* weak CAS loop */
+    while (!__atomic_compare_exchange_n(&g16, &e16, (uint16_t)(e16 * 3 + 1), 1,   /* compare-and-swap in a loop (it may fail and retry) */
                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     return (uint64_t)ok | ((uint64_t)ok32 << 1) | (expected << 2) ^ ((uint64_t)e32 << 20) ^ e16;
 }

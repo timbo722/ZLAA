@@ -1,5 +1,5 @@
 # wavstats.py <wav> [seconds per row]: loudness of a 48 kHz stereo 16-bit WAV over time
-# (RMS and peak per window, clipped samples, and how much is exact silence)
+# (average and peak loudness per stretch of time, samples cut off at the maximum, and how much is total silence)
 import sys, numpy as np
 d = open(sys.argv[1], 'rb').read()[44:]
 a = np.frombuffer(d[:len(d) // 4 * 4], dtype='<i2').reshape(-1, 2).astype(np.float64)

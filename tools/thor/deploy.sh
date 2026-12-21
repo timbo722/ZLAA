@@ -1,5 +1,5 @@
 #!/bin/bash
-# deploy.sh: build libmain.so + APK, install on the Thor; build the game library and push it
+# deploy.sh: build the app (libmain.so and the APK), install it on the Thor; build the game library and copy it
 # (only when it changed) to <app folder>/game, where the app picks it up at start-up
 # (runtime/game_lib.c copies it to internal storage). Stops at the first failure.
 . "$(dirname "$0")/env.sh"

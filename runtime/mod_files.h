@@ -2,8 +2,9 @@
  * mod_files.h - what a mod's file changes in the game's file, and one file made from several mods' versions.
  *
  * Mods replace whole files, but many change only a part of one: a few pictures of the HUD's texture file inside
- * ui/Game.arc, say. So a change is named down to what changed: "path" (the whole file), "path|entry" (an entry of a
- * SARC archive), "path|entry|texture" or "path|texture" (one picture of a BNTX texture file). Two mods whose changes
+ * ui/Game.arc, say. So a change is named down to what changed: "path" (the whole file), "path|entry" (a file inside a
+ * SARC archive, the game's bundle format), "path|entry|texture" or "path|texture" (one picture inside a BNTX file,
+ * the game's texture bundle). Two mods whose changes
  * have no name in common (or the same bytes under it) can be merged into one file that has both.
  */
 #ifndef MOD_FILES_H

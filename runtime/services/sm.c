@@ -1,5 +1,5 @@
 /*
- * sm.c - "sm:", the service manager: hands out sessions to the other services by name.
+ * sm.c - "sm:", the service manager: the game asks it for the other services by name.
  * switchbrew.org/wiki/Services_API#sm:
  */
 #include "services.h"
@@ -68,7 +68,7 @@ ServiceObject *service_open(const char *name) {
 /* ---- sm: itself ---- */
 static void sm_dispatch(ServiceObject *self, IpcCall *call) {
     switch (call->cmd) {
-    case 0:                     /* RegisterClient(pid): "this process is using sm" */
+    case 0:                     /* RegisterClient: the game says it will use the service manager */
         break;
     case 1: {                   /* GetServiceHandle(name: 8 chars, zero padded) -> session */
         char name[9] = { 0 };

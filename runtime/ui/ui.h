@@ -1,5 +1,5 @@
 /*
- * ui.h - the menus (runtime/ui: RmlUi documents), as host/main.c sees them:
+ * ui.h - the menus (runtime/ui, made with the RmlUi library), as host/main.c sees them:
  * the start screen shown before the game loads (Play, Settings, Quit; whether the game files and
  * the game code are there) and the pause menu over the running game. Settings are saved in a
  * config file and become LAA_* environment variables when the game starts (env.txt lines win).
@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 typedef struct {
-    const char *exefs, *romfs;               /* the player's dump */
+    const char *exefs, *romfs;               /* the player's game files */
     const char *game_dir, *game_import;      /* where libgame-<id>.so is opened, and imported from (or NULL) */
     const char *config;                      /* the settings file */
     const char *res;                         /* the menu's own files (documents, style sheets, fonts) */
@@ -32,8 +32,8 @@ int ui_skip_start(void);                 /* 1: Skip Main Menu is on and the game
 void ui_pause(void);                     /* show the pause menu (the game is suspended by the caller) */
 int ui_open(void);                       /* a menu is showing */
 void ui_input(int action, int down);     /* a press (down = 1) or release */
-void ui_pointer(const void *sdl_event);  /* mouse / touch (SDL_Event) */
-/* Draw a frame of the open menu (waits for the display); returns what the player chose (UI_NONE:
+void ui_pointer(const void *sdl_event);  /* mouse or touch (an SDL event) */
+/* Draw a frame of the open menu (waits for the screen's refresh); returns what the player chose (UI_NONE:
  * nothing yet; UI_PLAY, UI_QUIT, UI_RESUME close the menu) */
 int ui_frame(void);
 void ui_apply_settings(void);            /* settings -> environment variables */
@@ -41,7 +41,7 @@ void ui_set_value(const char *name, const char *value);   /* save one ("": back 
 const char *ui_game_exefs(void);         /* the game files in use (the player can choose others: Game Files) */
 const char *ui_game_romfs(void);
 
-/* Provided by the host (main.c): finding the game files. Android: "All files access" lets the app read them in
+/* Provided by main.c: finding the game files. Android: "All files access" lets the app read them in
  * place; the picker's answer comes later (host_picked_folder: 1 = answered, out "" = cancelled) */
 int host_files_access(void);
 void host_request_files_access(void);
@@ -60,19 +60,19 @@ int host_unpack_mod(int fd, const char *dir, char *err, size_t size);   /* that 
  * (a source: an SDL gamepad button, or 100 / 101 for the left / right trigger) */
 int ui_waiting_for_button(void);
 void ui_button_pressed(int source);
-/* Provided by the host: the game's buttons that can be remapped (targets), their default sources, sources' names */
+/* Provided by main.c: the game's buttons that can be remapped (targets), their default sources, sources' names */
 int host_pad_targets(void);
 const char *host_pad_target_name(int target);
 int host_pad_default(int target);
 void host_pad_source_name(int source, char *out, size_t size);
 
-/* Provided by the host: building the game's code on the device (Android: host/builder.c; elsewhere -1 / idle) */
+/* Provided by main.c: building the game's code on the phone (Android: host/builder.c; elsewhere -1 / idle) */
 enum { UI_BUILD_IDLE, UI_BUILD_PREPARING, UI_BUILD_TRANSLATING, UI_BUILD_COMPILING, UI_BUILD_LINKING, UI_BUILD_DONE,
        UI_BUILD_FAILED };
 int host_build_start(const char *exefs, int speed);   /* 0 = started (or running); speed 0 cool, 1 balanced, 2 fast */
 int host_build_progress(double *fraction, char *detail, size_t size, double *elapsed, int *cooling);   /* -> UI_BUILD_* */
 void host_build_cancel(void);
-/* Provided by the host: is a newer ZLAA out? GitHub's latest release, asked in the background; host_update_result:
+/* Provided by main.c: is a newer ZLAA out? GitHub's latest release, asked in the background; host_update_result:
  * 1 = answered, out = the release's tag ("v0.1.2"; "" when it couldn't tell, e.g. offline) */
 void host_update_check(void);
 int host_update_result(char *out, size_t size);

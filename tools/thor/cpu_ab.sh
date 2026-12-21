@@ -1,7 +1,7 @@
 #!/bin/bash
 # cpu_ab.sh <tag> [KEY=VALUE...]: CPU work of the village walk (1.0.0 dump, test save), for before/after comparisons of
-# runtime changes. From frame 2700 (walking) simpleperf counts cycles and instructions per thread for 30 s, then samples
-# 20 s (the renderer's part of the main thread). Prints the
+# app changes. From frame 2700 (walking) Android's profiler (simpleperf) counts CPU cycles and instructions per thread
+# for 30 s, then samples 20 s (the renderer's part of the main thread). Prints the
 # game's main thread (the busiest) and all threads, per frame (30 s = 1800 frames at 60 fps). Instructions don't depend
 # on the clock; cycles a little (memory waits). Output: $S/ab_<tag>.stat.txt, ab_<tag>.log.
 . "$(dirname "$0")/env.sh"

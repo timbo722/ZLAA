@@ -1,6 +1,7 @@
 #!/bin/bash
-# guard_hunt.sh <max runs> [KEY=VALUE...]: the beach script (testsave2) with LAA_SHADER_GUARD=1, until a shader reports
-# hitting the translator's dispatch guard (the shaders that used to hang the GPU); also counts kernel GPU hangs
+# guard_hunt.sh <max runs> [KEY=VALUE...]: the beach script (testsave2) with LAA_SHADER_GUARD=1, run again and again
+# until a shader reports that it hit the shader translator's safety limit on jumps (the kind of shader that used to
+# freeze the GPU); also counts the GPU freezes the kernel reports
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S
 n=$1; shift

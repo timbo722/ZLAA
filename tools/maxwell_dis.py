@@ -26,7 +26,7 @@ def name(w):
 
 def main():
     data = open(sys.argv[1], "rb").read()
-    # graphics: the dump starts with a 0x30-byte NVN header, then the 0x50-byte shader header
+    # graphics shaders: the file starts with NVN's 0x30-byte header, then the 0x50-byte shader header
     start = 0x80 if struct.unpack_from("<I", data, 0)[0] == 0x12345678 else 0
     around = sys.argv[sys.argv.index("--around") + 1] if "--around" in sys.argv else None
     lines = []

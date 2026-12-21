@@ -1,9 +1,10 @@
 /*
  * trace_symbols.c - LAA_TRACE_SYMBOLS="sym1,sym2,...": log calls to guest functions by name.
  *
- * Each named (exported or imported) function is replaced by a wrapper that prints its first
- * arguments, runs the original, and prints what it returned. Like every hle_replace, only calls
- * through a pointer or an import are seen, not direct calls inside the same module. For
+ * Each named function (one a program file makes public or uses from another) is replaced by a wrapper
+ * that prints its first arguments, runs the original, and prints what it returned. Like every
+ * hle_replace, only calls through a pointer or to another program file are seen, not direct calls
+ * inside the same program file. For
  * debugging, e.g. which font-engine calls the game makes and whether they fail:
  *     LAA_TRACE_SYMBOLS=_ZN2nn6fontll18ScalableFontEngine15AcquireGlyphmapEjt
  */

@@ -1,5 +1,6 @@
 #!/bin/bash
-# thor_perf.sh <out prefix> <start at "frame N presented"> <seconds> [KEY=VALUE...]: thor_run, with simpleperf over that window
+# thor_perf.sh <out prefix> <start at "frame N presented"> <seconds> [KEY=VALUE...]: a thor_run.sh run, with Android's
+# profiler (simpleperf) recording where the CPU time goes over that stretch
 # (<prefix>.report.txt: all threads; .threads.txt: per thread; .main.txt: the busiest thread, the game's main one)
 . "$(dirname "$0")/env.sh"
 out=$1; at=$2; secs=$3; shift 3

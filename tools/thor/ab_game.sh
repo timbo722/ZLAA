@@ -1,8 +1,9 @@
 #!/bin/bash
 # ab_game.sh <tag> <rounds> <library A> <library B>: compare two game libraries (files in $LAA_HOST_DIR/game,
 # e.g. libgame-AE16F71E002AF8CB.before-x.so) on the village walk (walk.txt), alternating A B A B... so the CPU
-# clock's swings hit both: simpleperf from frame 2400 for 18 s; per run the CPU cycles (billions) spent in the game
-# library and in libmain.so (the runtime), the prime core's clock and the frame stats. Leaves library B installed.
+# clock's swings hit both: Android's profiler (simpleperf) from frame 2400 for 18 s; per run the CPU cycles (billions)
+# spent in the game library and in libmain.so (the app), the fastest core's clock and the frame timings. Leaves
+# library B installed.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}
 tag=$1; rounds=$2; shift 2

@@ -1,6 +1,6 @@
 ; depth_copy.frag.spvasm - write the depth of a depth texture as this fragment's depth:
-; uv = FragCoord.xy * scale + offset (push constants: scale.xy, offset.xy). Used for scaled depth
-; copies on GPUs that can't blit depth formats (the Thor's D24S8).
+; uv = FragCoord.xy * scale + offset (scale and offset are passed with each draw). Used for scaled depth
+; copies on GPUs that can't copy depth images with Vulkan's own copy (the Thor's D24S8 format).
                OpCapability Shader
                OpMemoryModel Logical GLSL450
                OpEntryPoint Fragment %main "main" %fc %depth

@@ -1,6 +1,6 @@
 #!/bin/bash
-# watch_play.sh <tag>: the player plays (their own saves); sync trace + frame stats on; the panel recorded in 3-minute pieces
-# from when they open the app until they close it; then the pieces and log.txt are pulled
+# watch_play_env.sh <tag>: the player plays (their own saves) with frame timings on; the screen is recorded in 3-minute
+# pieces from when they open the app until they close it; then the videos and log.txt are copied to the PC
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S; tag=$1
 { cat $X/env/laa_env_play.txt; printf 'LAA_FRAME_STATS=1\nLAA_STALL_PROFILE=100\n'; for kv in "${@:2}"; do printf '%s\n' "$kv"; done; } > $X/env/laa_env.txt

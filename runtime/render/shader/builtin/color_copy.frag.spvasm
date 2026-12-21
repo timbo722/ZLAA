@@ -1,6 +1,6 @@
 ; color_copy.frag.spvasm - write a texture's color at the matching point:
-; uv = FragCoord.xy * scale + offset (push constants: scale.xy, offset.xy). Copies between color
-; formats and scaled copies by drawing: vkCmdBlitImage was ~20% of the Thor's GPU work.
+; uv = FragCoord.xy * scale + offset (scale and offset are passed with each draw). Copies between colour
+; formats, and scaled copies, are drawn: Vulkan's own copy (vkCmdBlitImage) was ~20% of the Thor's GPU work.
                OpCapability Shader
                OpMemoryModel Logical GLSL450
                OpEntryPoint Fragment %main "main" %fc %color

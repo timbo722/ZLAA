@@ -1,6 +1,6 @@
 /*
- * game_lib.h - the game's recompiled code is a library of its own, built from the player's
- * own dump (never shipped with the app): libgame-<main build id>.so. See game_lib.c.
+ * game_lib.h - the game's translated code is a library of its own, built from the player's
+ * own game files (never shipped with the app): libgame-<main build id>.so. See game_lib.c.
  */
 #ifndef GAME_LIB_H
 #define GAME_LIB_H
@@ -11,13 +11,13 @@
 /* Read the build id of <exefs_dir>/main, open the game library made from it in lib_dir
  * (copying it there first if another one that fits was put in an import folder: import_dir's
  * folders, separated by ':', or the folder holding exefs_dir; import_dir may be NULL), check
- * it was built against this runtime's recomp_runtime.h, and hand its tables to
- * the runtime. 0 = ok; otherwise it says why on stderr. */
+ * it was built for this app's version of recomp_runtime.h, and hand its tables to
+ * the app. 0 = ok; otherwise it says why on stderr. */
 int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import_dir);
 
 /* Without loading anything: <exefs_dir>/main's build id (16 hex digits) into id, and whether the
  * game library made from it (with the code mods that are on: mods.h) is there (in lib_dir or an import
- * folder). 0 = there, 1 = not built yet, 2 = built against other runtime headers (an older app: build it
+ * folder). 0 = there, 1 = not built yet, 2 = built for another version of the app (an older one: build it
  * again), 3 = only without the code mods that are on (it runs without them), -1 = no main in exefs_dir. */
 int game_lib_find(const char *exefs_dir, const char *lib_dir, const char *import_dir, char id[17]);
 
@@ -40,12 +40,12 @@ extern int recomp_text_speed;                        /* 0 the game's own, 1 Fast
 extern int recomp_move_360;                          /* 1: the stick's own direction, not one of 8 */
 extern float recomp_walk_speed;                      /* Link's walking speed x this (0: the game's own) */
 
-/* 1 if the file is a game library built against other runtime headers (an older app's: of no use) */
+/* 1 if the file is a game library built for another version of the app (an older one's: of no use) */
 int game_lib_outdated(const char *path);
 
-/* "f_<guest address>" (written into buf) if pc is inside the game library's code, else NULL;
+/* "f_<game address>" (written into buf) if pc is inside the game library's code, else NULL;
  * *offset (if not NULL) = pc's distance from that function's start. (The game's functions
- * are hidden symbols there, so dladdr can't name them.) */
+ * have no public names in the library, so the system can't name them in a crash report.) */
 const char *game_lib_symbol(uintptr_t pc, char *buf, size_t size, unsigned long *offset);
 
 #endif

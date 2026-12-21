@@ -1,8 +1,8 @@
 #!/bin/bash
-# zig_build_test.sh <zig tarball> [gen dir]: build the game library ON THE THOR with zig cc (the Stage 4 experiment:
+# zig_build_test.sh <zig tarball> [gen dir]: build the game library ON THE THOR with zig cc (the first experiment:
 # can a player's device build the game code?). Packs the generated C + runtime headers + libmain.so, pushes them and
 # zig (zig-aarch64-linux-<v>.tar.xz from ziglang.org, trimmed to what compiling needs) to /data/local/tmp/zt,
-# compiles 2 chunks at a time (each waits while a CPU zone is over 70 C: 6 at once reached 94 C), links with
+# compiles 2 pieces at a time (each waits while the CPU is over 70 C: 6 at once reached 94 C), links with
 # zig's ld.lld against libmain.so (no libc needed) and pulls the result to $LAA_HOST_DIR/game as
 # libgame-<id>.ondevice-zig.so (try it with ab_game.sh). Deletes /data/local/tmp/zt afterwards.
 # 2026-11-01 (1.0.0, zig 0.14.1): 292 chunks ~5-11 s each, link < 1 s, game speed the same as the NDK build.

@@ -1,5 +1,6 @@
-; ui.frag.spvasm - the menu's pixels: vertex color x texture (both premultiplied alpha; untextured geometry uses
-; a 1x1 white texture). Drawn into a UNORM view of the window image: RmlUi's colors are already sRGB values.
+; ui.frag.spvasm - the menus' pixels: the shape's colour times its picture (both with colours already multiplied by
+; their opacity; shapes without a picture use a 1x1 white one). Written to the window as plain values (UNORM): the
+; menu library's colours are already in sRGB, so no conversion is wanted.
                OpCapability Shader
                OpMemoryModel Logical GLSL450
                OpEntryPoint Fragment %main "main" %in_color %in_uv %color

@@ -61,7 +61,7 @@ NOINLINE static uint64_t op_mul(uint64_t a, uint64_t b) { return a * b; }
 NOINLINE static uint64_t op_fib(uint64_t a, uint64_t b) { return fib((uint32_t)((a + b) & 7)); }
 static op_fn ops[8] = { op_add, op_sub, op_xor, op_mul, op_fib, op_add, op_xor, op_sub };
 
-uint64_t test_fnptr(uint64_t a, uint64_t b) {   /* BLR through a table in .data */
+uint64_t test_fnptr(uint64_t a, uint64_t b) {   /* a call through a table of function pointers */
     return ops[a & 7](a, b) + ops[(b >> 3) & 7](b, a);
 }
 
@@ -80,7 +80,7 @@ NOINLINE uint64_t tail_a(uint64_t x) { return x * 7 + 1; }
 NOINLINE uint64_t tail_b(uint64_t x, uint64_t y) { return (x ^ y) + 3; }
 
 uint64_t test_tailcall(uint64_t a, uint64_t b) {
-    if (a & 1) return tail_a(a ^ b);   /* compiled as B to another function */
+    if (a & 1) return tail_a(a ^ b);   /* compiled as a jump into another function (a tail call) */
     return tail_b(b, a);
 }
 

@@ -1,6 +1,6 @@
 /*
- * apm.c - "apm", performance management: CPU/GPU clock settings the game asks for.
- * We have no clocks to change, so we just remember the setting.
+ * apm.c - "apm", the Switch's speed settings: the game asks for CPU/GPU clock settings.
+ * There are no clocks to change here, so the setting is only remembered.
  * switchbrew.org/wiki/PPC_services#apm
  */
 #include "services.h"
@@ -24,7 +24,7 @@ static const ServiceType session_type = { "apm:ISession", session_dispatch, NULL
 
 static void apm_dispatch(ServiceObject *self, IpcCall *call) {
     switch (call->cmd) {
-    case 0:                     /* OpenSession -> ISession */
+    case 0:                     /* OpenSession: an object for the commands below */
         ipc_out_object(call, ipc_new_object(&session_type, NULL));
         break;
     case 1:                     /* GetPerformanceMode -> 0 normal (handheld), 1 boost (docked) */

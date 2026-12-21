@@ -1,6 +1,7 @@
 #!/bin/bash
-# thor_power.sh <tag> [KEY=VALUE...]: thor_run (SCRIPT env as usual); from "frame 1800 presented" for 30 s: average clock of
-# each CPU cluster and the GPU (time_in_state / trans_stat), GPU busy, temps, battery current; slow frames after 1800.
+# thor_power.sh <tag> [KEY=VALUE...]: a thor_run.sh run (SCRIPT as usual); from "frame 1800 presented" for 30 s: the
+# average clock of each group of CPU cores and of the GPU, how busy the GPU is, temperatures, battery current; and the
+# slow frames after frame 1800.
 # Report: pw_report.py pw_<tag>.raw pw_<tag>.log <tag>
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); S=${LAA_OUT:-$HOME/laar-build/thor-out}; mkdir -p $S; tag=$1; shift

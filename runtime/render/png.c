@@ -1,9 +1,9 @@
 /*
  * png.c - write an RGBA image as a PNG file (for screenshots while debugging).
  *
- * A PNG is a signature and "chunks" (length, type, data, CRC). The pixels go in IDAT chunks,
- * zlib-compressed; we use zlib's "stored" blocks, which don't compress at all, so no
- * compression library is needed: the file is just as big as the pixels.
+ * A PNG file is a fixed signature, then "chunks" (length, type, data, checksum). The pixels go
+ * in IDAT chunks, in zlib's format; we use its "stored" blocks, which don't compress at all, so
+ * no compression library is needed: the file is just as big as the pixels.
  */
 #include "png.h"
 #include <stdio.h>
@@ -48,11 +48,11 @@ int png_write(const char *path, const uint8_t *rgba, uint32_t width, uint32_t he
     put32(ihdr + 4, height);
     ihdr[8] = 8;                                     /* bits per channel */
     ihdr[9] = 6;                                     /* RGBA */
-    ihdr[10] = ihdr[11] = ihdr[12] = 0;              /* deflate, standard filters, no interlace */
+    ihdr[10] = ihdr[11] = ihdr[12] = 0;              /* the usual compression method and row filters, rows stored in order */
     chunk(f, "IHDR", ihdr, 13);
 
-    /* Raw data: each row is a filter byte (0 = none) and the pixels. zlib stream: 2-byte
-     * header, stored blocks of up to 65535 bytes (5-byte header each), Adler-32 checksum. */
+    /* The data: each row is a filter byte (0 = none) and the pixels. In zlib's format: a 2-byte
+     * header, uncompressed blocks of up to 65535 bytes (each with a 5-byte header), a checksum. */
     size_t row = (size_t)width * 4 + 1, raw = row * height;
     size_t blocks = (raw + 65534) / 65535;
     size_t total = 2 + raw + blocks * 5 + 4;
@@ -64,7 +64,7 @@ int png_write(const char *path, const uint8_t *rgba, uint32_t width, uint32_t he
     uint32_t y = 0, x = 0;                           /* position in the raw data: row y, byte x */
     while (done < raw) {
         uint32_t n = raw - done > 65535 ? 65535 : (uint32_t)(raw - done);
-        *o++ = done + n == raw;                      /* "last block" flag, stored type */
+        *o++ = done + n == raw;                      /* "last block" flag, uncompressed */
         *o++ = n & 0xFF; *o++ = n >> 8; *o++ = ~n & 0xFF; *o++ = (~n >> 8) & 0xFF;
         for (uint32_t i = 0; i < n; i++) {
             uint8_t v = x == 0 ? 0 : rgba[(ptrdiff_t)y * stride + x - 1];

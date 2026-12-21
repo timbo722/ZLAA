@@ -1,8 +1,9 @@
 # flicker_energy.py <shots dir> <first> <last> [sigma] [-v] [--panel]: how much the picture flickers. Each frame's
-# neighbours are shifted onto it (the camera's motion, phase correlation), then mean |f - (prev + next)/2|: steady
-# motion, even with depth, cancels out; a flicker doesn't. Also the share of pixels where it exceeds 6 levels. Median
-# over frames. --panel: every frame scaled to 1920x1080 first (bilinear, as the present does), sigma in panel pixels:
-# compares 720p with 1080p as the Thor's screen shows them.
+# neighbours are lined up with it (the camera's movement is measured and undone), then the average difference between
+# the frame and the mean of its two neighbours: smooth movement cancels out, a flicker doesn't. Also the share of pixels
+# where it differs by more than 6 levels. The middle value over all frames is printed. --panel: every frame scaled to
+# 1920x1080 first (as the app does when it shows it), sigma in screen pixels: compares 720p with 1080p as the Thor's
+# screen shows them.
 import os, sys, numpy as np, cv2
 args = [x for x in sys.argv[1:] if not x.startswith('-')]; panel = '--panel' in sys.argv; verbose = '-v' in sys.argv
 d, a, b = args[0], int(args[1]), int(args[2]); sig = float(args[3]) if len(args) > 3 else 1.0

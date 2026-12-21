@@ -4,8 +4,8 @@
  *
  * A mod's "romfs" folder (found anywhere inside it: <mod>/romfs, <mod>/atmosphere/contents/<title>/romfs, ...)
  * lies over the game's files: a file there replaces the game's file with the same path, or is added
- * (romfs.c builds the archive from the layers). Its "exefs" folder may hold patches (IPSwitch .pchtxt or .ips)
- * for the game's modules: those that change the game's data are written into memory when the game is loaded;
+ * (romfs.c builds the game's data from the layers). Its "exefs" folder may hold patches (.pchtxt or .ips files)
+ * for the game's program files: those that change the game's data are written into memory when the game is loaded;
  * those that change code are built into the game's code (the code is translated ahead of time): Build Game makes
  * libgame-<id>-<key>.so with the code patches of the mods that are on (game_lib.c picks it by their key).
  *
@@ -57,13 +57,13 @@ const char *mods_same(const char *dir);              /* a mod holding exactly di
 /* The romfs folders of the mods that are on, the last turned on first; then romfs_open's counts go back to them */
 int mods_romfs_roots(const char **roots, int *which, int max);
 
-/* Applies the data patches of the mods that are on to the loaded modules (before rtld runs) */
+/* Applies the data patches of the mods that are on to the loaded program files (before the game starts) */
 void mods_patch(const GameImage *img);
-/* Counts only (data_patches, code_files, other_files), for the menu: the game files' modules read from exefs_dir */
+/* Counts only (data_patches, code_files, other_files), for the menu: the program files are read from exefs_dir */
 void mods_check(const char *exefs_dir);
 /* The code patch files of the mods that are on for the game files in exefs_dir, in the order they are applied (the
- * first turned on first): up to max paths (malloc'd; paths may be NULL) and their key: 8 hex digits made from the
- * files' contents (in any order), "" when there are none. The count of paths. */
+ * first turned on first): up to max paths (each allocated; paths may be NULL) and their key: 8 hex digits made from
+ * the files' contents (in any order), "" when there are none. Returns the number of paths. */
 int mods_code(const char *exefs_dir, char **paths, int max, char key[9]);
 /* Whether the game code loaded has those code patches built in (game_lib.c), for mods_patch's log lines */
 void mods_code_built_in(int yes);

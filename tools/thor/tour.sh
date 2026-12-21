@@ -9,7 +9,7 @@
 # 2700 and 3600. Per point: out/NNN_<level>.log and .png; TOUR_UNTIL=frame (a multiple of 300): run longer;
 # TOUR_ENV="KEY=VALUE ...": more settings for the runs (LAA_HITCH_LOG=1...);
 # out/results.txt: crash, app exit, GPU hangs (dmesg), frames over 20 ms after the
-# load. Report: tour_report.py out. Nothing of the player's own saves is used or touched.
+# load. Report: tour_report.py out. The player's own saves are never used or touched.
 . "$(dirname "$0")/env.sh"
 T=$(cd "$(dirname "$0")" && pwd); points=$1; out=$2; first=${3:-1}; last=${4:-9999}
 mkdir -p "$out"

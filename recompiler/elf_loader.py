@@ -19,7 +19,7 @@ def load_elf(path):
                 continue
             flags = seg["p_flags"]
             perm = "r" + ("w" if flags & 2 else "") + ("x" if flags & 1 else "")
-            data = seg.data() + bytes(seg["p_memsz"] - seg["p_filesz"])  # .bss is zero-filled
+            data = seg.data() + bytes(seg["p_memsz"] - seg["p_filesz"])  # (memory the program expects to start as zeros)
             img.add_segment(Segment(f"seg{i}", seg["p_vaddr"], data, perm))
             if flags & 1:
                 mod.text = (seg["p_vaddr"], seg["p_vaddr"] + seg["p_memsz"])
