@@ -223,6 +223,10 @@ static bool SDLCALL lifecycle(void *userdata, SDL_Event *e) {
     return true;
 }
 
+static int body_motor(void);
+static void motor_rumble(float a, int ms);
+static int pad_can_rumble(void);
+
 /* The first gamepad, once there is one: its events only come after it is opened (so the menus,
  * which run before the game reads input, open it too) */
 static void open_pad(void) {
@@ -240,6 +244,8 @@ static void open_pad(void) {
     if (pad && getenv("LAA_RUMBLE_TEST"))            /* (a test: half a second of rumble when the controller opens) */
         printf("input: rumble test on %s: %s\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "the controller",
                SDL_RumbleGamepad(pad, 0xC000, 0xC000, 500) ? "ok" : SDL_GetError());
+    if (pad && getenv("LAA_RUMBLE_TEST") && !pad_can_rumble() && body_motor())
+        printf("input: rumble test on the device's motor: %s\n", (motor_rumble(0.75f, 500), "sent"));
 }
 
 /* Presses as events, so a quick tap isn't lost between two samples (input_press) */
@@ -381,6 +387,48 @@ static int menu_wanted(void) {
 /* Rumble: the game's vibration (input_get_rumble) on the gamepad's motors, left side = the low-frequency
  * (heavy) motor, right = the high-frequency one. A value holds until the game sends another, so it is
  * renewed while it lasts; on = 0 (menu open, Rumble Off) stops them. */
+/* The device's own vibration motor (Android: ZLAAActivity.vibrate, as a game's vibration; e.g. in the AYN Thor's
+ * body), used when the controller has no motors of its own (the Thor's built-in controls) or there is none (touch).
+ * motor_rumble(a, ms): a = 0..1, 0 stops. */
+#ifdef __ANDROID__
+#include <jni.h>
+static int body_motor(void) {
+    static int has = -1;
+    if (has >= 0) return has;
+    has = 0;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    if (!env || !activity) return 0;
+    jclass c = (*env)->GetObjectClass(env, activity);
+    jmethodID m = (*env)->GetStaticMethodID(env, c, "hasVibrator", "()Z");
+    if (m) has = (*env)->CallStaticBooleanMethod(env, c, m) == JNI_TRUE;
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); has = 0; }
+    (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, activity);
+    printf("input: %s\n", has ? "rumble on the device's own motor when the controller has none" : "no vibration motor in the device");
+    return has;
+}
+
+static void motor_rumble(float a, int ms) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    if (!env || !activity) return;
+    jclass c = (*env)->GetObjectClass(env, activity);
+    jmethodID m = (*env)->GetStaticMethodID(env, c, "vibrate", "(FI)V");
+    if (m) (*env)->CallStaticVoidMethod(env, c, m, (jfloat)a, (jint)ms);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, activity);
+}
+#else
+static int body_motor(void) { return 0; }
+static void motor_rumble(float a, int ms) { (void)a; (void)ms; }
+#endif
+
+static int pad_can_rumble(void) {
+    return pad && SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+}
+
 static void rumble_update(int on) {
     static uint32_t seen;
     static uint64_t sent_ms;
@@ -393,12 +441,16 @@ static void rumble_update(int on) {
     }
     float l = 0, r = 0;
     uint32_t g = input_get_rumble(&l, &r);
-    if (!on || !enabled || !pad) l = r = 0;
+    int body = !pad_can_rumble() && body_motor();   /* (else the controller's motors, if any) */
+    if (!on || !enabled || (!pad && !body)) l = r = 0;
     uint64_t now = SDL_GetTicks();
     int active = l > 0 || r > 0;
     if (!active && !running) { seen = g; return; }
     if (g == seen && active == running && (!active || now - sent_ms < 150)) return;
-    if (pad && !SDL_RumbleGamepad(pad, (Uint16)(l * 65535), (Uint16)(r * 65535), active ? 400 : 0)) {
+    if (body) {                                      /* (one motor: the stronger side) */
+        motor_rumble(active ? (l > r ? l : r) : 0, active ? 400 : 0);
+        if (active && getenv("LAA_TRACE_RUMBLE")) printf("input: rumble (device motor) %.2f\n", l > r ? l : r);
+    } else if (pad && !SDL_RumbleGamepad(pad, (Uint16)(l * 65535), (Uint16)(r * 65535), active ? 400 : 0)) {
         static int said;
         if (!said++) printf("input: %s can't rumble (%s)\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "the controller", SDL_GetError());
     } else if (pad && active && getenv("LAA_TRACE_RUMBLE"))

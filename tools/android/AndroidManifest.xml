@@ -16,6 +16,7 @@
          for Updates) and, when the player chooses Update, the new APK downloaded and handed to Android's installer
          (Android asks the player to confirm; the first time, to allow this app to install apps) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Vulkan 1.3 (the renderer needs it) and a gamepad -->

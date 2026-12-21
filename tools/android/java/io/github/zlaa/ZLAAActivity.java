@@ -7,9 +7,12 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -89,6 +92,22 @@ public class ZLAAActivity extends SDLActivity {
     public static String takePickedFolder() {
         String p = picked.getAndSet(null);
         return p;
+    }
+
+    /** Rumble on the device's own motor (the controller has none, e.g. the AYN Thor's built-in controls), as a game's
+     *  vibration (USAGE_GAME: honoured with touch feedback off, unlike SDL's touch vibrations). amplitude 0 stops it. */
+    public static boolean hasVibrator() {
+        Vibrator v = (Vibrator) mSingleton.getSystemService(VIBRATOR_SERVICE);
+        return v != null && v.hasVibrator();
+    }
+
+    public static void vibrate(float amplitude, int ms) {
+        Vibrator v = (Vibrator) mSingleton.getSystemService(VIBRATOR_SERVICE);
+        if (v == null) return;
+        int a = Math.round(Math.max(0f, Math.min(1f, amplitude)) * 255);
+        if (a <= 0 || ms <= 0) { v.cancel(); return; }
+        AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build();
+        v.vibrate(VibrationEffect.createOneShot(ms, v.hasAmplitudeControl() ? a : VibrationEffect.DEFAULT_AMPLITUDE), attrs);
     }
 
     /** The pause menu's Quit to Start Screen: the app starts again. RestartActivity, in a process of its own, ends this
