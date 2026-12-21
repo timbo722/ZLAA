@@ -1,4 +1,4 @@
-Link's Awakening (Switch) cheats, built into ZLAA. Atmosphere's cheat format. The memory addresses come from
+Link's Awakening (Switch) cheats, built into ZLAA. The Switch's usual cheat format. The memory addresses come from
 codes shared by the Switch cheat community (DeBlackdeath, retroboy and others, gathered by switch-cheats-db); they
 are the same in versions 1.0.0, 1.0.1 and 1.1.0.
 

@@ -9,8 +9,7 @@
  * Mutexes and condition variables live in the game's memory; the kernel only gets involved
  * when a thread has to wait. A mutex is a 32-bit "tag": 0 = free, otherwise the owner's
  * handle, with bit 30 set if other threads are waiting for it. The game's own code changes
- * the tag with atomic instructions, so the rules here must match Horizon exactly
- * (we follow Atmosphere's kernel, mesosphere: KConditionVariable and KAddressArbiter).
+ * the tag with atomic instructions, so the rules here must match the Switch's exactly.
  */
 #define _GNU_SOURCE                          /* (sched_setaffinity) */
 #include "kernel.h"
@@ -505,7 +504,7 @@ void svc_signal_to_address(CPU *c) {
         if (type == SIG_INCREMENT_IF_EQUAL) {
             new_value = value + 1;
         } else {                 /* tells the game whether waiters remain after this signal */
-            /* As mesosphere: with waiters, count those after the first (at most count + 1).
+            /* As the Switch does: with waiters, count those after the first (at most count + 1).
              * None: +1 (none left); up to count: -1; more: unchanged. Counting the first one too
              * (as we did) told the game's semaphores the wrong thing whenever threads waited. */
             int n = count_waiters(WAIT_ADDRESS, addr);

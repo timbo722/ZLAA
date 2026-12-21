@@ -907,7 +907,7 @@ static void restart_app(void) {
 }
 #endif
 
-#define LOAD_BASE 0x8000000ull   /* must match recomp.py --base (same as yuzu/Ryujinx) */
+#define LOAD_BASE 0x8000000ull   /* must match recomp.py --base */
 
 static int dump_image(const GameImage *img, const char *path) {
     uint64_t start = img->mods[0].base;

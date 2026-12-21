@@ -6,7 +6,7 @@
  * Our recompiled code calls recomp_svc() instead, and svc.c answers using the state
  * kept here: the process's memory map and its handle table.
  *
- * Reference: switchbrew.org/wiki/SVC, and Atmosphere's kernel (mesosphere) for exact behaviour.
+ * Reference: switchbrew.org/wiki/SVC.
  */
 #ifndef KERNEL_H
 #define KERNEL_H

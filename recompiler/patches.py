@@ -243,7 +243,7 @@ def _patch_names(d):
 
 
 def mod_patch_files(mod_dir):
-    """A mod folder's .pchtxt / .ips files (its exefs folder, or Atmosphere's exefs_patches/<name>), sorted by name"""
+    """A mod folder's .pchtxt / .ips files (its exefs folder, or exefs_patches/<name>), sorted by name"""
     found = _find_dir(mod_dir, "exefs")
     if not found:
         found = _find_dir(mod_dir, "exefs_patches")

@@ -3,7 +3,6 @@
  *
  * Operand A is a register (bits 8-15) and the destination is bits 0-7, for all of these.
  * Operand B comes in forms (register, immediate, constant buffer): operand_b() picks it.
- * Semantics follow the hardware as Ryujinx's shader translator models it.
  */
 #include "translate_internal.h"
 
@@ -91,7 +90,7 @@ static void set_zn(T *t, uint32_t res) {
     set_cc(t, &t->cc_zero, op2(t, SpvOpIEqual, t->t_bool, res, cu(t, 0)));
     set_cc(t, &t->cc_sign, op2(t, SpvOpSLessThan, t->t_bool, as_i(t, res), ci(t, 0)));
 }
-/* IADD flags: C = carry out, V = signed overflow (as Ryujinx models them) */
+/* IADD flags: C = carry out, V = signed overflow */
 static void set_add_flags(T *t, uint32_t res, uint32_t a, uint32_t b, int extended) {
     uint32_t c = op2(t, SpvOpULessThan, t->t_bool, res, a);
     if (extended)
@@ -449,7 +448,7 @@ int emit_alu(T *t, const Inst *in) {
     }
     case OP_CSETP: {
         /* test the condition codes (set by an earlier .CC instruction), combine with a predicate.
-         * The conditions in terms of N(egative) Z(ero) V (overflow) flags, as Ryujinx has them. */
+         * The conditions in terms of N(egative) Z(ero) V (overflow) flags. */
         uint32_t n = op1(t, SpvOpLoad, t->t_bool, cc_var(t, &t->cc_sign)), z = op1(t, SpvOpLoad, t->t_bool, cc_var(t, &t->cc_zero));
         uint32_t v = op1(t, SpvOpLoad, t->t_bool, cc_var(t, &t->cc_overflow));
         uint32_t nz = op1(t, SpvOpLogicalNot, t->t_bool, z), nn = op1(t, SpvOpLogicalNot, t->t_bool, n);

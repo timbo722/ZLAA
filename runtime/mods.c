@@ -102,7 +102,7 @@ static int count_patches(const char *dir) {
     return n;
 }
 
-/* Atmosphere's other layout for patches: atmosphere/exefs_patches/<name>/<build id>.ips: the first folder in an
+/* The other layout for patches: atmosphere/exefs_patches/<name>/<build id>.ips: the first folder in an
  * "exefs_patches" folder (or that folder itself) that holds patch files */
 static char *patches_dir(const char *root) {
     char *dir = find_dir(root, "exefs_patches", NULL);
@@ -700,7 +700,7 @@ static const GameModule *module_for(const GameImage *img, const char *id) {
     return NULL;
 }
 
-/* Code patches ZLAA recognises and doesn't need: "Stable 60fps" (GameBanana) turns the two calls that count missed
+/* Code patches ZLAA recognises and doesn't need: "Stable 60fps" turns the two calls that count missed
  * vsyncs into NOPs, so the game never drops into its 30 fps mode; ZLAA keeps the game at 60 fps anyway */
 static const struct { const char *build; uint64_t off[2]; } fps60[] = {
     { "AE16F71E002AF8CB", { 0x1019608, 0x1019628 } },     /* 1.0.0 */
@@ -721,7 +721,7 @@ static int is_fps60(const GameModule *gm, const PatchFile *f) {
     return 0;
 }
 
-/* Patches that set the game's width themselves (the GameBanana Ultrawide mods): they change the instruction that loads
+/* Patches that set the game's width themselves (the Ultrawide mods): they change the instruction that loads
  * the projection's aspect, the one Fill Screen reads (recomp.py WIDE_SITES). Still built in: the help says Fill Screen
  * does the same */
 static int sets_width(const GameModule *gm, const PatchFile *f) {

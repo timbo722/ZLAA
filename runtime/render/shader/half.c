@@ -12,7 +12,7 @@
  * (MRG_H0 / MRG_H1). Immediates are 10 bits per half: a half's top 10 bits.
  *
  * Bit positions differ between the forms (R: register B, I: immediate, C: constant buffer,
- * 32I: 32-bit immediate); they follow Ryujinx (Ryujinx.Graphics.Shader/Decoders/InstDecoders.cs).
+ * 32I: 32-bit immediate).
  */
 #include "translate_internal.h"
 

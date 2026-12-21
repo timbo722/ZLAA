@@ -28,7 +28,7 @@ try:
 except ImportError:
     lz4 = None
 
-# Same convention as yuzu/Ryujinx: the first module is loaded at 0x8000000.
+# The first module is loaded at 0x8000000.
 DEFAULT_BASE = 0x8000000
 MODULE_ORDER = ["rtld", "main"] + [f"subsdk{i}" for i in range(10)] + ["sdk"]
 

@@ -1,6 +1,5 @@
 #!/bin/bash
-# build_ui_deps.sh [desktop|android|both] - build the menu's libraries: RmlUi (HTML/CSS-like UI documents, the
-# library Dusklight's menus use; MIT) and FreeType (its font rasterizer; FreeType License), as static libraries.
+# build_ui_deps.sh [desktop|android|both] - build the menu's libraries: RmlUi (HTML/CSS-like UI documents; MIT) and FreeType (its font rasterizer; FreeType License), as static libraries.
 #
 #   desktop: installed into $LAA_DEPS_ROOT/usr (default ~/laar-build/deps/root/usr), where CMake finds SDL3 too
 #   android: installed into $LAA_ANDROID/prefix (default ~/laar-build/android/prefix), next to SDL3

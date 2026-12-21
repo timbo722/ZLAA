@@ -26,8 +26,7 @@
  * Each voice reports the samples and buffers played; games use this as a clock too (the movie
  * player shows the frame matching its soundtrack). Audio outs (audout:u) are added on top, and
  * the result goes to SDL3 (LAA_AUDIO_WAV=file.wav: also saved).
- * Layouts follow Ryujinx (Ryujinx.Audio/Renderer, StateUpdater.cs); commands from
- * switchbrew.org/wiki/Audio_services.
+ * Commands from switchbrew.org/wiki/Audio_services.
  */
 #include "services.h"
 #include "kernel.h"
@@ -296,8 +295,8 @@ static void read_params(const IpcCall *call, RendererParams *p) {
     memcpy(p, call->in, call->in_size < sizeof *p ? call->in_size : sizeof *p);
 }
 
-/* The work buffer the game must lend us. We don't use it; this is a simplified form of
- * Ryujinx's estimate, so the game sets aside a realistic amount. */
+/* The work buffer the game must lend us. We don't use it; this is an estimate, so the
+ * game sets aside a realistic amount. */
 static uint64_t work_buffer_size(const RendererParams *p) {
     uint64_t mixes = p->sub_mixes + 1, pools = p->effects + 4ull * p->voices;
     uint64_t size = 4ull * p->sample_count * (6 + p->mix_buffers);            /* mix buffers */
@@ -517,7 +516,7 @@ static void voice_render(Renderer *r, Voice *v) {
         for (uint32_t c = 0; c < channels; c++) in[c][i] = v->last[0][c] + (v->last[1][c] - v->last[0][c]) * t;
         v->fraction += step;
     }
-    for (int f = 0; f < 2; f++) {                     /* the filters (as Ryujinx's BiquadFilterHelper) */
+    for (int f = 0; f < 2; f++) {                     /* the filters */
         if (!v->biquad[f].on) continue;
         const float *b = v->biquad[f].b, *a = v->biquad[f].a;
         for (uint32_t c = 0; c < channels; c++) {

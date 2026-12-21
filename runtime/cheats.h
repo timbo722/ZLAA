@@ -1,5 +1,5 @@
 /*
- * cheats.h - cheat codes in the Switch's usual format (Atmosphère's cheat VM, also read by Ryujinx and yuzu):
+ * cheats.h - cheat codes in the Switch's usual format:
  *
  *     [Infinite Rupees]
  *     02000000 01CC0760 0000270F

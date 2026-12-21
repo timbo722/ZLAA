@@ -65,7 +65,7 @@ const char *const kTabs[] = { "Video", "Input", "Audio", "Interface", "Mods", "C
 
 #define NEXT_START " Applies the next time the game starts."
 
-/* (named and worded as Dusklight's settings: a title, one short sentence) */
+/* (each setting: a title, one short sentence) */
 const std::vector<Setting> kSettings = {
     { "Video", "Console Mode", "LAA_DOCKED", { { "Handheld (720p)", NULL }, { "Docked (1080p)", "1" } }, 0,
       "Docked renders at up to 1080p: sharper, but uses more power." },

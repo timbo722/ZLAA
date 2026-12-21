@@ -179,8 +179,7 @@ static void applet_finish(LibraryApplet *a) {
  * The game may ask for a "text check": it would be sent the text (interactive data) and its
  * callback would run the system's profanity filter (nn::ngc), which needs the console's
  * NgWord system archive. We have no system archives, so we skip the check (LAA_SWKBD_TEXT_CHECK=1
- * forces it, for testing).
- * KeyboardConfig offsets: yuzu (core/hle/service/am/frontend/applet_software_keyboard_types.h). */
+ * forces it, for testing). */
 enum { KBD_MAX_LENGTH = 0x3AC, KBD_USE_UTF8 = 0x3BD, KBD_USE_TEXT_CHECK = 0x3D0, KBD_CONFIG_MIN = 0x3D4 };
 #define KBD_STRING_SIZE 0x7D4
 

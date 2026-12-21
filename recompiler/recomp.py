@@ -213,9 +213,8 @@ WIDE_FEATURE = "zlaa-features: wide-aspect"
 _WIDE = {}                                           # guest address -> float register (wide_sites)
 
 
-# Game options built into the game code (sites found by LASRecomp, tools/game_addresses; checked here against each
-# version's code, a site whose instruction differs (a mod changed it) is left alone), read through variables the
-# runtime sets (game_lib.c):
+# Game options built into the game code, read through variables the runtime sets (game_lib.c). Each site is checked
+# against the version's code: a site whose instruction differs (a mod changed it) is left alone.
 # - Text Speed (recomp_text_speed: 1 Fast, 2 Instant, 0 the game's own): "rate" = a message pane's text step (str w8,
 #   [x0, #0x284], a float stored as the window opens): x3 for Fast; "snap" = its branch for text short of the page's
 #   end (b.lt): not taken for Instant (the pane shows the page's end at once).

@@ -151,8 +151,7 @@ int gpu_fence_reached(GpuFence f) {
  *
  * The null GPU only carries out what the CPU can see: semaphore releases and inline
  * memory writes. Drawing comes in phase 4.
- * References: NVIDIA's open-gpu-doc (clb06f.h, clb197.h, cla140.h) and yuzu's
- * dma_pusher/puller/maxwell_3d. */
+ * References: NVIDIA's open-gpu-doc (clb06f.h, clb197.h, cla140.h). */
 enum { CLASS_3D = 0xB197, CLASS_I2M = 0xA140 };
 
 static uint32_t sub_class[8];                    /* engine class bound to each subchannel */
