@@ -153,7 +153,7 @@ void render_draw_copy(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w,
 /* render_draw_copy through a screen filter (1 Game Boy green, 2 grey; 0 = a plain copy) */
 void render_draw_copy_filtered(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h, const VkOffset3D sb[2],
                                VkImageView dst_view, VkFormat dst_format, uint32_t dst_w, uint32_t dst_h, const VkOffset3D db[2],
-                               int linear, int filter);
+                               int linear, int flip, int filter);
 void render_draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h,
                         const VkOffset3D (*sb)[2], VkImageView dst_view, VkFormat dst_format, uint32_t dst_w,
                         uint32_t dst_h, const VkOffset3D (*db)[2], int n, int linear, int flip, int blend);   /* (draw.c: a copy by drawing, outside a pass;

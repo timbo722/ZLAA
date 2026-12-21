@@ -457,9 +457,9 @@ void render_draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_
 
 void render_draw_copy_filtered(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h, const VkOffset3D sb[2],
                                VkImageView dst_view, VkFormat dst_format, uint32_t dst_w, uint32_t dst_h, const VkOffset3D db[2],
-                               int linear, int filter) {
+                               int linear, int flip, int filter) {
     draw_copies(cmd, src_view, src_w, src_h, (const VkOffset3D (*)[2])sb, dst_view, dst_format, dst_w, dst_h,
-                (const VkOffset3D (*)[2])db, 1, linear, 0, 0, filter);
+                (const VkOffset3D (*)[2])db, 1, linear, flip, 0, filter);
 }
 
 static void draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_w, uint32_t src_h,

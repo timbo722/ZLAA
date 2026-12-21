@@ -1034,7 +1034,7 @@ void render_present(uint64_t texture, const int32_t crop[4]) {
         render_image_init_layout(cmd, h);
         render_barrier(cmd);
         render_draw_copy_filtered(cmd, render_image_view(h, &(TextureView){ 0 }, TEXDIM_2D, 0), h->width, h->height, sb,
-                                  out.view[s], vk.swapchain_format, out.width, out.height, db, 1, screen_filter());
+                                  out.view[s], vk.swapchain_format, out.width, out.height, db, 1, 1, screen_filter());
     } else {
         vkCmdBlitImage(cmd, src, src_layout, out.image[s], VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
     }
