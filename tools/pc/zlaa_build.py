@@ -260,7 +260,7 @@ def translate(exefs, gen, stamp, logs, jobs, code_patches, record=False):
 def compile_all(zig, gen, obj, stamp, jobs, env, logs):
     sources = sorted(f for f in os.listdir(gen) if f.endswith(".c"))
     paths = {f: os.path.join(gen, f) for f in sources}
-    paths["game_abi.c"] = os.path.join(SOURCES["runtime"], "game_abi.c")   # (the library's ABI id)
+    paths["game_abi.c"] = os.path.join(SOURCES["runtime"], "game_abi.c")   # (the library's version fingerprint)
     obj_stamp = os.path.join(obj, ".stamp")
     if not (os.path.isfile(obj_stamp) and open(obj_stamp).read() == stamp):
         if os.path.isdir(obj):

@@ -1,12 +1,13 @@
 /*
  * nvdrv.c - "nvdrv", the NVIDIA GPU driver interface.
  *
- * The game opens device files and sends them Linux-style ioctls:
+ * The game opens device files and sends them commands ("ioctls", as on Linux). Here the GPU is
+ * really reached through NVN (runtime/nvn), so these mostly just give believable answers:
  *
  *   /dev/nvmap            memory handles: a block of the game's memory the GPU may use
  *   /dev/nvhost-as-gpu    the GPU's address space: map nvmap handles at GPU addresses
- *   /dev/nvhost-gpu       a GPU channel: submit command lists (GPFIFO), get fences back
- *   /dev/nvhost-ctrl      syncpoints: read them, wait for them
+ *   /dev/nvhost-gpu       a GPU channel: send command lists (GPFIFO), get "done" marks back
+ *   /dev/nvhost-ctrl      syncpoints (counters the GPU raises as work finishes): read them, wait for them
  *   /dev/nvhost-ctrl-gpu  facts about the GPU (model, sizes)
  *   /dev/nvhost-nvdec, -vic, -nvjpg   video decoder, image compositor, JPEG engine: "host1x"
  *                         channels; for now their work completes at once, doing nothing
@@ -39,7 +40,7 @@ static const struct { const char *path; int type; } devices[] = {
 #define MAX_FDS 64
 static struct { int type; uint32_t syncpoint; } fds[MAX_FDS];   /* type 0 = closed */
 
-/* ---- nvmap handles: a block of guest memory (allocated by the game) for the GPU ---- */
+/* ---- nvmap handles: a block of the game's memory (allocated by the game) for the GPU ---- */
 #define MAX_NVMAP 4096
 static struct { int used; uint32_t size, align, flags, heap; uint8_t kind; uint64_t addr; } nvmap[MAX_NVMAP];
 
@@ -261,9 +262,9 @@ static int ctrl_gpu_ioctl(uint32_t code, uint8_t *b, uint8_t *out2, uint32_t out
 }
 
 /* ================================================================ /dev/nvhost-gpu (channel) */
-/* SUBMIT_GPFIFO flags. ADD_INCREMENT: the driver appends one syncpoint increment.
- * INCREMENT_VALUE: the command lists already contain fence.value increments (NVN does this
- * and computes its fence values itself), so the syncpoint's max just moves up by that much. */
+/* SUBMIT_GPFIFO flags. ADD_INCREMENT: the driver adds one counter step at the end.
+ * INCREMENT_VALUE: the command lists already step the counter fence.value times (NVN does this
+ * and works out the values itself), so the counter's highest value just moves up by that much. */
 enum { GPFIFO_FENCE_WAIT = 1, GPFIFO_ADD_INCREMENT = 2, GPFIFO_INCREMENT_VALUE = 0x100 };
 
 static int channel_ioctl(int fd, uint32_t code, uint8_t *b, uint32_t size, const uint8_t *extra, uint32_t extra_size) {
@@ -351,9 +352,9 @@ static int host1x_ioctl(int fd, uint32_t code, uint8_t *b, uint32_t size) {
     }
     case 0x000A: case 0x0026:                    /* UNMAP_CMD_BUFFER(_EX) */
         return NV_SUCCESS;
-    case 0x0001: case 0x0024: {                  /* SUBMIT(_EX): command buffers, relocations, increments */
-        /* header (4 counts), then: command buffers (12 bytes each), relocations (16), reloc
-         * shifts (4), syncpoint increments (0x14: id, count, 12 bytes padding), fences (u32 out) */
+    case 0x0001: case 0x0024: {                  /* SUBMIT(_EX): command buffers, address fix-ups, counter steps */
+        /* header (4 counts), then: command buffers (12 bytes each), address fix-ups (16), fix-up
+         * shifts (4), counter steps (0x14: id, count, 12 bytes padding), "done" values (32-bit, out) */
         uint32_t ncmd = g32(b, 0), nreloc = g32(b, 4), nincr = g32(b, 8), nfence = g32(b, 12);
         uint32_t at = 16 + 12 * ncmd + 16 * nreloc + 4 * nreloc;
         uint32_t total = 0;

@@ -36,7 +36,7 @@ from unicorn import arm64_const as A  # noqa: E402
 
 BUILD = os.environ.get("LAAR_BUILD") or os.path.join(ROOT, "build", "tests")
 CODE_BASE = 0x10000000
-MEM_SIZE = 0x100000           # guest data memory: [0, 1 MiB)
+MEM_SIZE = 0x100000           # the test program's data memory: [0, 1 MiB)
 STATE_FMT = "<31QQQ512s"      # x0-x30, sp, nzcv, v0-v31
 STATE_SIZE = struct.calcsize(STATE_FMT)
 OUT_SIZE = STATE_SIZE + 8     # + memory hash
@@ -349,8 +349,8 @@ def build_and_run_ours(words, states, stores, workdir, cc):
 
 def _nan_only(a, b):
     """True if a and b (little-endian bytes) differ only in lanes where both are NaN,
-    viewing them as 32-bit or as 64-bit floats. x86 hosts produce different NaN payloads/signs
-    than ARM (e.g. default NaN 0xFFC00000 vs 0x7FC00000); an ARM host matches exactly."""
+    viewing them as 32-bit or as 64-bit floats. x86 PCs produce different NaN payloads/signs
+    than ARM (e.g. default NaN 0xFFC00000 vs 0x7FC00000); an ARM machine matches exactly."""
     for width, expmask, fracmask in ((4, 0x7F800000, 0x7FFFFF), (8, 0x7FF0000000000000, (1 << 52) - 1)):
         ok = True
         for k in range(0, len(a), width):

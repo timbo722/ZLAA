@@ -2,8 +2,8 @@
  * recomp_runtime.h - the C side of the recompiler.
  *
  * Every recompiled ARM64 function becomes a C function `void f_XXXX(CPU *c)`.
- * The ARM64 registers live in the CPU struct below, and guest memory is one
- * flat byte array (c->mem) indexed by the guest (ARM64) address.
+ * The ARM64 registers live in the CPU struct below, and the game's memory is one
+ * flat byte array (c->mem) indexed by the game's (ARM64) address.
  *
  * Requires GCC or Clang (uses __int128 and __builtin_* helpers). The Android
  * NDK compiler is Clang, so this is fine for the final target.
@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* One 128-bit SIMD & floating-point register, viewable at every lane width.
+/* One 128-bit SIMD & floating-point register, viewable as numbers of every size.
  * Sn is the low 32 bits of Vn, Dn the low 64 bits, Qn all 128.
  * (Reading a union member other than the one last written is allowed in GCC/Clang C.) */
 typedef union {
@@ -22,7 +22,7 @@ typedef union {
     uint16_t h[8];
     uint32_t s[4];
     uint64_t d[2];
-    int8_t   sb[16];   /* signed views of the same lanes */
+    int8_t   sb[16];   /* the same numbers, signed */
     int16_t  sh[8];
     int32_t  sw[4];
     int64_t  sx[2];
@@ -34,13 +34,13 @@ typedef struct CPU {
     uint64_t x[31];      /* X0..X30. Register number 31 is SP or XZR depending on the instruction. */
     uint64_t sp;         /* stack pointer */
     uint8_t  n, z, c, v; /* NZCV condition flags, each 0 or 1 */
-    uint8_t *mem;        /* host pointer to guest address 0 */
-    uint64_t mem_size;   /* bytes of guest memory (used for bounds checks) */
+    uint8_t *mem;        /* where game address 0 is in our memory */
+    uint64_t mem_size;   /* bytes of game memory (used to check addresses) */
     uint64_t excl_addr;  /* exclusive monitor: address of the last LDXR, or ~0 if none */
     uint64_t excl_val;   /* ...and the value it read */
     V128     V[32];      /* SIMD & FP registers V0..V31 */
     uint64_t fpcr, fpsr; /* FP control/status registers (rounding mode etc.; not used yet) */
-    uint64_t tpidr_el0;  /* thread pointer registers (Horizon puts the thread's TLS here) */
+    uint64_t tpidr_el0;  /* thread pointer registers (the Switch puts the address of the thread's own area here) */
     uint64_t tpidrro_el0;
 } CPU;
 
@@ -75,11 +75,11 @@ extern uint64_t game_func_count;
 extern const RecompModuleInfo *game_modules;
 extern uint64_t game_module_count;
 void recomp_use_game(const RecompFuncEntry *funcs, uint64_t nfuncs, const RecompModuleInfo *mods, uint64_t nmods);
-/* If set, asked first for every indirect call: returns a replacement for the guest function
- * at addr (high-level emulation, runtime/hle.c), or NULL to run the recompiled one. */
+/* If set, asked first for every call through a pointer: returns our C replacement for the game's
+ * function at addr (runtime/hle.c), or NULL to run the translated one. */
 extern RecompFunc (*recomp_override)(uint64_t addr);
-void recomp_call_addr(CPU *c, uint64_t addr);       /* indirect call (BLR, tail calls) */
-RecompFunc recomp_lookup(uint64_t addr);             /* the recompiled function at addr (not replacements) */
+void recomp_call_addr(CPU *c, uint64_t addr);       /* a call through a pointer (BLR, jumps to another function) */
+RecompFunc recomp_lookup(uint64_t addr);             /* the translated function at addr (not replacements) */
 void recomp_set_target(uint64_t addr, RecompFunc fn); /* indirect calls to addr run fn from now on */
 void recomp_unimplemented(CPU *c, uint64_t pc, uint32_t insn);
 void recomp_bad_jump(CPU *c, uint64_t pc, uint64_t target);
@@ -107,8 +107,8 @@ uint64_t recomp_cntpct(void);                        /* system counter, 19.2 MHz
 RECOMP_LD(8) RECOMP_LD(16) RECOMP_LD(32) RECOMP_LD(64)
 RECOMP_ST(8) RECOMP_ST(16) RECOMP_ST(32) RECOMP_ST(64)
 
-/* The same with guest memory's base in a local (generated functions: M = c->mem once). Read through c, the
- * compiler loads c->mem again after every store to guest memory (a store through a byte pointer might have
+/* The same with the game memory's start in a local variable (game functions: M = c->mem once). Read through c, the
+ * compiler loads c->mem again after every store to game memory (a store through a byte pointer might have
  * changed it); a local stays in a register: one load fewer per access, and less code to compile. */
 #ifdef RECOMP_CHECK_MEM
 #define mld8(m, a) ld8(c, a)
@@ -130,14 +130,14 @@ RECOMP_MLD(8) RECOMP_MLD(16) RECOMP_MLD(32) RECOMP_MLD(64)
 RECOMP_MST(8) RECOMP_MST(16) RECOMP_MST(32) RECOMP_MST(64)
 #endif
 
-/* ---------------------------------------------------------------- atomics */
+/* ---------------------------------------------------------------- atomics (changes other threads can't split) */
 /* ARMv8.0 (the Switch's CPU) has no atomic add/swap instructions. Instead code does:
  *     loop: LDAXR x1, [x0]        load and start watching the address ("exclusive monitor")
  *           ADD   x1, x1, #1
  *           STLXR w2, x1, [x0]    store only if nobody wrote it since; w2 = 0 ok, 1 failed
  *           CBNZ  w2, loop
  * We remember the address and value at LDXR, and make STXR a real compare-and-swap
- * against that value. That keeps it correct even with several host threads running guest code. */
+ * against that value. That keeps it correct even with several threads running game code at once. */
 #define RECOMP_ATOMIC(bits)                                                                   \
     static inline uint64_t atomic_ld##bits(CPU *c, uint64_t a, int order) {                   \
         RECOMP_MEMCHK(c, a, bits / 8);                                                        \

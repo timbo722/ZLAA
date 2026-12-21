@@ -46,7 +46,7 @@ import java.util.zip.ZipOutputStream;
  * ZLAAActivity - SDL's activity, plus what the start screen needs from Android to find the player's game files
  * where they are: a folder picker and "All files access" (the game's 6 GB are read in place, never copied); and
  * updates (GitHub's latest release: the check, and the download + install through Android's installer).
- * The native side (host/main.c) calls these static methods through JNI and polls takePickedFolder().
+ * The C side (host/main.c) calls these static methods through JNI (Java's bridge to C) and keeps asking takePickedFolder().
  */
 public class ZLAAActivity extends SDLActivity {
     private static final String TAG = "ZLAA";

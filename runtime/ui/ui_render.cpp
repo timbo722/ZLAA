@@ -487,7 +487,7 @@ Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i &dimensions, const Rml:
     return GenerateTexture(Rml::Span<const Rml::byte>(px.data(), px.size()), dimensions);
 }
 
-/* RGBA8, premultiplied (font atlases, generated decorations): staging buffer -> image, waited for
+/* RGBA8, premultiplied (font sheets, generated decorations): upload buffer -> image, waited for
  * (RmlUi makes these between frames' draws, rarely) */
 Rml::TextureHandle UiRenderer::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) {
     uint32_t w = (uint32_t)dimensions.x, h = (uint32_t)dimensions.y;

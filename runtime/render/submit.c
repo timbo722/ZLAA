@@ -1,16 +1,18 @@
 /*
- * submit.c - recording and submitting GPU work.
+ * submit.c - recording GPU work and sending it to the GPU.
  *
- * Work is recorded into the command buffer of the current "context" and sent to the GPU with
- * render_submit(), which doesn't wait: the CPU goes on (the game's next frame) while the GPU
- * works. There are NCTX contexts in turn, each with its own command buffer, part of the staging
- * buffer, uniform ring and descriptor pool (draw.c), so recording never overwrites what the GPU
- * may still be reading; a context is reused once the GPU has finished its last submission.
+ * Work is recorded into the command buffer of the current "context" (a set of everything one
+ * batch of work needs) and sent to the GPU with render_submit(), which doesn't wait: the CPU goes
+ * on (the game's next frame) while the GPU works. There are NCTX contexts used in turn, each with
+ * its own command buffer, its part of the upload buffer, its memory for small shader constants and
+ * its pool of bindings (draw.c), so recording never overwrites what the GPU may still be reading;
+ * a context is reused once the GPU has finished its last batch.
  *
- * Every submission gets a number (its serial) and signals a timeline semaphore with it, so
- * "has the GPU finished submission N" is a counter check (render_serial_done), and NVN syncs
- * wait for the serial they were fenced at. render_flush() submits and waits for everything:
- * for the few places that read GPU results right away (read-backs, CPU fallbacks).
+ * Every batch sent gets a number (its serial), and the GPU sets a counter (a Vulkan "timeline
+ * semaphore") to that number when it's done, so "has the GPU finished batch N" is a counter check
+ * (render_serial_done), and NVN syncs wait for the serial they were marked at. render_flush()
+ * sends everything and waits: for the few places that need GPU results at once (reading pictures
+ * back to the CPU, work the CPU does instead of the GPU).
  */
 #include "render_internal.h"
 #include <stdio.h>
@@ -28,7 +30,7 @@ typedef struct {
     VkCommandPool pool;                            /* its own, reset as a whole: resetting single command
                                                       buffers was 6% of the game thread on the Thor */
     VkCommandBuffer cmd;
-    uint64_t serial;                               /* of its last submission (0: none) */
+    uint64_t serial;                               /* of the last batch it sent (0: none) */
     uint64_t staging_used, uniform_used;
     int clean;                                     /* reset and free to record into (the recycler) */
 } Context;
@@ -36,7 +38,7 @@ typedef struct {
 static Context ctx[NCTX];
 static int cur;                                    /* the context being recorded into */
 static int recording, ready;
-static uint64_t submitted;                         /* serial of the last submission */
+static uint64_t submitted;                         /* the serial of the last batch sent */
 static VkSemaphore timeline;
 static VkBuffer staging, uniform_buffer;
 static uint8_t *staging_ptr, *uniform_ptr;
@@ -66,7 +68,7 @@ static void *host_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer *out)
  * The game times each frame on the GPU with two and picks its rendering resolution by that
  * (dynamic resolution, like on the Switch: 720p outdoors when busy). They used to be the CPU's
  * clock when the command list was read, so the frame seemed to cost nothing and the game kept
- * 1080p. Now: a timestamp query where the command is, read back once its submission is done
+ * 1080p. Now: a real GPU timestamp where the command is, read once its batch is done
  * (render_timestamps_update: after waits, at present, before a context is reused) and stored
  * in the game's memory as NVN ticks (625/384 ns) on the CPU clock's scale. The game waits for
  * the frame's fence before it reads them. */
@@ -172,7 +174,7 @@ int render_serial_done(uint64_t serial) {
     return serial <= __atomic_load_n(&submitted, __ATOMIC_ACQUIRE) && render_serial_completed() >= serial;
 }
 
-/* Wait until the GPU has finished submission `serial` (at most timeout_ns); 0 if it has */
+/* Wait until the GPU has finished batch `serial` (at most timeout_ns); 0 if it has */
 void render_wait_done(uint64_t serial) {
     while (serial > __atomic_load_n(&submitted, __ATOMIC_ACQUIRE)) {
         struct timespec t = { 0, 500000 };
@@ -185,8 +187,8 @@ void render_wait_done(uint64_t serial) {
 
 int render_wait_serial(uint64_t serial, uint64_t timeout_ns) {
     if (!ready || serial == 0) return 0;
-    /* fenced in a submission another thread is still recording (under the GPU lock): it is
-     * submitted at the end of that nvn_execute */
+    /* marked in a batch another thread is still recording (holding the GPU lock): it is
+     * sent at the end of that nvn_execute */
     for (uint64_t waited = 0; serial > __atomic_load_n(&submitted, __ATOMIC_ACQUIRE); waited += 100000) {
         if (waited >= timeout_ns) return -1;
         struct timespec t = { 0, 100000 };
@@ -203,7 +205,7 @@ int render_wait_serial(uint64_t serial, uint64_t timeout_ns) {
     return 0;
 }
 
-/* The serial that work recorded now will be finished with: this submission's when one is being
+/* The serial that work recorded now will be finished with: this batch's when one is being
  * recorded, else the last one */
 uint64_t render_fence_serial(void) { return recording ? submitted + 1 : submitted; }
 
@@ -285,7 +287,7 @@ static void collect_fs_counts(void) {
     nfs = 0;
 }
 
-static void collect_stamps(void) {                /* (after the GPU finished the submission) */
+static void collect_stamps(void) {                /* (after the GPU finished the batch) */
     collect_fs_counts();
     if (nstamps < 2) { nstamps = 0; return; }
     static uint64_t t[MAX_STAMPS];
@@ -306,7 +308,7 @@ static int by_time(const void *a, const void *b) {
     return d > 0 ? 1 : d < 0 ? -1 : 0;
 }
 
-void render_gpu_timing_frame(uint64_t frame) {    /* (render_present, after the frame's last submission) */
+void render_gpu_timing_frame(uint64_t frame) {    /* (render_present, after the frame's last batch) */
     static int64_t at = -2;
     static int passes_before;
     if (at == -2) at = getenv("LAA_GPU_TIMING_AT") ? strtoll(getenv("LAA_GPU_TIMING_AT"), NULL, 0) : -1;
@@ -341,9 +343,9 @@ void render_gpu_timing_frame(uint64_t frame) {    /* (render_present, after the 
     if (at >= 0 && frame + 1 == (uint64_t)at) { render_gpu_timing = 1; passes_before = render_passes; }
 }
 
-/* ---- LAA_GPU_WATCH=ms: submissions that take the GPU longer than that are printed with their
- * costliest parts. A timestamp after each render pass, dispatch and copy (render_gpu_mark: outside
- * passes, so the tiler works as usual, unlike LAA_GPU_TIMING_AT), read when the submission is done.
+/* ---- LAA_GPU_WATCH=ms: batches that take the GPU longer than that are printed with their
+ * costliest parts. A timestamp after each drawing pass, compute job and copy (render_gpu_mark: outside
+ * passes, so the GPU draws as usual, unlike LAA_GPU_TIMING_AT), read when the batch is done.
  * For GPU stalls that come and go (the game pausing ~400 ms when the sword hits an enemy). ---- */
 #define WATCH_MARKS 256
 static VkQueryPool watch_pool;
@@ -375,7 +377,7 @@ static void watch_begin(void) {                    /* (a context starts recordin
     watch[cur].frame = nvn_frame_count();
 }
 
-static void watch_check(int i) {                   /* (the recycler: context i's submission is done) */
+static void watch_check(int i) {                   /* (the recycler: context i's batch is done) */
     int n = watch[i].n;
     if (!watch_pool || n < 1) return;
     /* each timestamp with its availability: one the GPU never wrote means it was reset before it
@@ -411,9 +413,9 @@ static void watch_check(int i) {                   /* (the recycler: context i's
 
 /* ---- recording and submitting ---- */
 
-/* ---- the recycler: once the GPU has finished a context's submission, a thread of its own
- * resets that context's command and descriptor pools (resetting them was ~6% of the game
- * thread, and with the work submitted in pieces it happens several times a frame) ---- */
+/* ---- the recycler: once the GPU has finished a context's batch, a thread of its own
+ * empties that context's command and binding pools (doing that was ~6% of the game's main
+ * thread, and with the work sent in pieces it happens several times a frame) ---- */
 static struct { int ctx; uint64_t serial; } recycle_queue[NCTX];
 static unsigned recycle_head, recycle_tail;
 static pthread_mutex_t recycle_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -447,7 +449,7 @@ VkCommandBuffer render_cmd(void) {
     if (!ready) init();
     Context *c = &ctx[cur];
     if (!recording) {
-        /* this context's last submission must be finished (and its pools reset) before reuse */
+        /* this context's last batch must be finished (and its pools emptied) before reuse */
         pthread_mutex_lock(&recycle_lock);
         if (!c->clean) {
             double t0 = now_ms();
@@ -472,7 +474,7 @@ VkCommandBuffer render_cmd(void) {
 
 int render_context(void) { return cur; }
 
-static uint32_t work;                              /* draws and dispatches recorded since the last submission */
+static uint32_t work;                              /* draws and compute jobs recorded since the last batch was sent */
 void render_count_work(void) { work++; }
 uint32_t render_recorded_work(void) { return recording ? work : 0; }
 
@@ -482,7 +484,7 @@ void render_submit(void) {
     render_end_rendering();
     Context *c = &ctx[cur];
     render_gpu_mark("(the rest, to the end of the submission)");
-    render_barrier(c->cmd);                        /* the next submission's work comes after all of this */
+    render_barrier(c->cmd);                        /* the next batch's work comes after all of this */
     VK_CHECK(vkEndCommandBuffer(c->cmd));
     recording = 0;
     uint64_t serial = submitted + 1;
@@ -506,7 +508,7 @@ void render_submit(void) {
         render_wait_serial(serial, UINT64_MAX);
         collect_stamps();
     }
-    /* LAA_SERIALIZE=1 (debugging): wait for every submission, so the GPU never runs behind the
+    /* LAA_SERIALIZE=1 (debugging): wait for every batch, so the GPU never runs behind the
      * game: shows whether something goes wrong because the game changes memory the GPU still reads */
     static int serialize = -1;
     if (serialize < 0) serialize = getenv("LAA_SERIALIZE") != NULL;
@@ -526,9 +528,9 @@ void render_barrier(VkCommandBuffer c) {
                          1, &b, 0, NULL, 0, NULL);
 }
 
-/* Space in the current context's part of the staging buffer. When it is full, the work so far
- * is submitted and recording goes on in the next context (whose part is free once its last
- * submission is done). */
+/* Space in the current context's part of the upload buffer. When it is full, the work so far
+ * is sent and recording goes on in the next context (whose part is free once its last
+ * batch is done). */
 void *render_staging(uint64_t size, uint64_t *offset) {
     const uint64_t part = STAGING_SIZE / NCTX;
     size = (size + 255) & ~255ull;
@@ -542,7 +544,7 @@ void *render_staging(uint64_t size, uint64_t *offset) {
 
 VkBuffer render_staging_buffer(void) { return staging; }
 
-/* A ring of host-visible memory for small uniform buffers made per draw (per context) */
+/* Memory the CPU can write, used round and round, for small blocks of shader constants made per draw (per context) */
 void *render_uniforms(uint32_t size, VkBuffer *buffer, VkDeviceSize *offset) {
     uint64_t align = vk.limits.minUniformBufferOffsetAlignment ? vk.limits.minUniformBufferOffsetAlignment : 256;
     render_cmd();

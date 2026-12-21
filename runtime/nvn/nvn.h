@@ -7,8 +7,8 @@
  * we place directly in the game's memory (checked to fit with _Static_assert). So a pointer the
  * game passes us, e.g. NVNtexture *, becomes `Texture *t = gptr(c->x[0])`.
  *
- * GPU addresses are guest addresses: a memory pool's "GPU address" is just where its storage
- * lives in guest memory, so buffers, textures and shaders can all be read with gptr().
+ * The GPU uses the game's own addresses: a memory pool's "GPU address" is just where it is in
+ * the game's memory, so buffers, textures and shaders can all be read with gptr().
  */
 #ifndef NVN_H
 #define NVN_H
@@ -42,7 +42,7 @@ void nvn_zero(CPU *c);
 #define RET(v)   (c->x[0] = (uint64_t)(v))
 static inline void ret_float(CPU *c, float f) { memset(&c->V[0], 0, sizeof c->V[0]); c->V[0].f[0] = f; }
 
-/* ---- guest memory from C ---- */
+/* ---- reaching the game's memory from C ---- */
 static inline void *gptr(uint64_t addr) { return guest_mem + addr; }
 static inline const char *guest_str(uint64_t addr) {
     if (!addr || addr >= guest_mem_size) return NULL;
@@ -65,7 +65,7 @@ FITS(QueueBuilder, 64);
 typedef struct {                    /* NVNmemoryPoolBuilder (64) */
     uint64_t device;
     uint32_t flags, pad;
-    uint64_t storage, size;         /* guest address and size of the pool's memory */
+    uint64_t storage, size;         /* the game address and size of the pool's memory */
 } MemoryPoolBuilder;
 FITS(MemoryPoolBuilder, 64);
 
@@ -108,7 +108,7 @@ FITS(TextureBuilder, 128);
 
 typedef struct {                    /* NVNtexture (192) */
     TexDesc  d;
-    uint64_t address;               /* guest address of texel storage */
+    uint64_t address;               /* the game address of the pixels */
     uint64_t storage_size;
     uint64_t debug_id;
 } Texture;
@@ -143,15 +143,15 @@ typedef struct {                    /* NVNsampler (96) */
 } Sampler;
 FITS(Sampler, 96);
 
-/* Texture and sampler pools: descriptor tables the game indexes by ID (texture handles are
- * textureID | samplerID << 20). We keep the entries in host memory. */
+/* Texture and sampler pools: tables the game picks entries from by number (texture handles are
+ * texture number | sampler number << 20; a sampler = filtering settings). We keep the entries in our own memory. */
 typedef struct {
-    uint64_t texture;               /* guest NVNtexture *, 0 = empty */
+    uint64_t texture;               /* the game's NVNtexture *, 0 = empty */
     TextureView view;               /* view.set == 0: the whole texture */
 } TexturePoolEntry;
 
 typedef struct {                    /* NVNtexturePool / NVNsamplerPool (32) */
-    void    *entries;               /* host array: TexturePoolEntry[] or SamplerDesc[] */
+    void    *entries;               /* our own array: TexturePoolEntry[] or SamplerDesc[] */
     uint64_t pool, offset;
     uint32_t count;
 } DescriptorPool;
@@ -159,7 +159,7 @@ FITS(DescriptorPool, 32);
 
 typedef struct {                    /* NVNprogram (192) */
     uint64_t code[6];               /* per stage: GPU address of the compiled shader */
-    uint64_t control[6];            /* per stage: guest address of its control section */
+    uint64_t control[6];            /* per shader: the game address of its control section */
     uint32_t stages;                /* bit per stage: STAGE_VERTEX, ... */
 } Program;
 FITS(Program, 192);
@@ -167,7 +167,7 @@ enum { STAGE_VERTEX, STAGE_FRAGMENT, STAGE_GEOMETRY, STAGE_TESS_CONTROL, STAGE_T
 
 typedef struct {                    /* NVNwindowBuilder (64) */
     uint64_t device, native_window;
-    uint64_t textures;              /* guest array of NVNtexture * */
+    uint64_t textures;              /* an array of NVNtexture * in the game's memory */
     uint32_t num_textures, present_interval, num_active;
 } WindowBuilder;
 FITS(WindowBuilder, 64);
@@ -183,7 +183,7 @@ FITS(Window, 384);
 typedef struct {                    /* NVNsync (64) */
     uint32_t signaled;
     uint32_t pad;
-    uint64_t serial;                 /* with a renderer: the GPU submission that signals it (0: none) */
+    uint64_t serial;                 /* with a renderer: the batch of GPU work that sets it when done (0: none) */
 } Sync;
 FITS(Sync, 64);
 
@@ -198,7 +198,7 @@ typedef struct {                    /* NVNevent (64): a u32 in a memory pool */
 FITS(Event, 64);
 
 typedef struct {                    /* NVNcommandBuffer (160) */
-    uint64_t self;                  /* its own guest address (for the memory callback) */
+    uint64_t self;                  /* its own game address (for the memory callback) */
     uint64_t mem, size, used;       /* current command memory chunk */
     uint64_t start;                 /* first record of the list being recorded */
     uint64_t callback, callback_data;
@@ -236,7 +236,7 @@ FITS(VertexAttribState, 4);
 typedef struct { uint32_t stride, divisor; } VertexStreamState;
 
 static inline MemoryPool *pool_of(uint64_t guest) { return gptr(guest); }
-/* The memory pool containing a GPU (= guest) address: 1 and its storage/size, or 0 */
+/* The memory pool holding a game address: 1 and where/how big it is, or 0 */
 int nvn_pool_find(uint64_t address, uint64_t *storage, uint64_t *size);
 /* cmdbuf.c: our command records, kept beside the game's command memory (see there) */
 uint32_t nvn_cmd_guest_size(uint32_t size);
@@ -248,8 +248,8 @@ static inline uint64_t pool_address(uint64_t pool, uint64_t offset) {
 /* ================================================================ texture layout ========= */
 
 typedef struct {
-    uint8_t bytes;                  /* bytes per block (per texel when uncompressed) */
-    uint8_t bw, bh;                 /* block size in texels (4x4 for BCn, varies for ASTC) */
+    uint8_t bytes;                  /* bytes per block (per pixel when uncompressed) */
+    uint8_t bw, bh;                 /* block size in pixels (4x4 for BC formats, varies for ASTC) */
     uint8_t kind;                   /* FORMAT_COLOR, ... */
 } FormatInfo;
 enum { FORMAT_COLOR, FORMAT_DEPTH, FORMAT_STENCIL, FORMAT_DEPTH_STENCIL, FORMAT_COMPRESSED };
@@ -262,17 +262,17 @@ enum {                              /* NVNtextureTarget */
 enum { TEXTURE_FLAG_LINEAR = 0x10 }; /* NVNtextureFlags: pitch-linear storage (rows of `stride` bytes) */
 enum { TEXTURE_FLAG_COMPRESSIBLE = 0x8 }; /* GPU-compressed storage: render targets, never filled by the CPU */
 
-typedef struct {                    /* a texture's size in texels, for layout */
+typedef struct {                    /* a texture's size in pixels, for working out its layout */
     const FormatInfo *fmt;
     uint32_t width, height, depth, layers, levels;
     uint32_t block_height_log2, block_depth_log2;   /* of level 0 */
 } TexShape;
 
-typedef struct {                    /* one mip level of one layer */
+typedef struct {                    /* one size level (mip level) of one layer */
     uint64_t offset, size;          /* bytes, from the start of the layer */
     uint32_t width, height, depth;  /* texels */
-    uint32_t wb, hb;                /* blocks (= texels unless compressed) */
-    uint32_t bh, bd;                /* log2 of block height in GOBs / block depth */
+    uint32_t wb, hb;                /* blocks (= pixels unless compressed) */
+    uint32_t bh, bd;                /* tile height in GOBs (64-byte x 8-row pieces), as a power of two / tile depth */
 } LevelShape;
 
 void tex_shape(const TexDesc *d, TexShape *s);
@@ -331,12 +331,12 @@ typedef struct {
     float    f[4];                  /* ...and its float arguments */
     uint8_t  extra[];               /* data copied from pointers the game passed */
 } Cmd;
-Cmd *nvn_cmd_at(uint64_t guest);   /* (cmdbuf.c) the record at a command handle / guest address */
+Cmd *nvn_cmd_at(uint64_t guest);   /* (cmdbuf.c) the record at a command handle / game address */
 
 /* An image in a command (render target, copy source/destination): copied when recorded, since
  * the game may reuse its view and region structs right after the call. */
 typedef struct {
-    uint64_t texture;               /* guest NVNtexture * */
+    uint64_t texture;               /* the game's NVNtexture * */
     TextureView view;               /* view.set == 0: no view */
     int32_t  region[6];             /* x, y, z, width, height, depth (copies and clears) */
 } ImageRef;
@@ -347,7 +347,7 @@ typedef struct {
     ImageRef depth;                 /* depth.texture == 0: none */
 } RenderTargets;
 
-void nvn_execute(uint64_t handle);  /* exec.c: run a finalized command list */
+void nvn_execute(uint64_t handle);  /* exec.c: carry out a finished command list */
 void nvn_present(const Window *w, uint64_t texture);
 void nvn_set_catchup_limits(uint64_t cpu, uint64_t gpu);  /* exec.c: the engine's catch-up limits (30 FPS) */
 uint64_t nvn_frame_count(void);      /* frames presented so far */
@@ -355,9 +355,9 @@ uint32_t nvn_depth_mode(void);
 int nvn_sync_tracing(void);          /* inside the LAA_TRACE_SYNC window */       /* nvnDeviceSetDepthMode: 0 near is -w (OpenGL), 1 near is 0 */
 /* Put RGBA8 pixels (rows of width * 4 bytes) into a texture's level 0, e.g. a movie frame */
 void nvn_write_texture(uint64_t texture, const uint8_t *rgba, uint32_t width, uint32_t height);
-void nvn_texels_written(uint64_t texture, uint32_t level, uint32_t layer, const uint32_t region[6]);  /* CPU wrote texels */
+void nvn_texels_written(uint64_t texture, uint32_t level, uint32_t layer, const uint32_t region[6]);  /* the CPU wrote pixels */
 void nvn_pool_changed(uint64_t storage, uint64_t size, int created);   /* a memory pool was made / is going */
-/* NVNsync on the renderer's GPU timeline (exec.c): fence it at the work submitted so far / wait */
+/* NVNsync on the renderer's GPU counter (exec.c): mark it done when the work sent so far is done / wait */
 void nvn_sync_fence(Sync *s);
 int nvn_sync_wait(const Sync *s, uint64_t timeout_ns);   /* 0 when signalled, -1 on timeout */
 void nvn_queue_finish(void);

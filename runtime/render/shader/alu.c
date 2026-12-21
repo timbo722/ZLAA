@@ -2,7 +2,9 @@
  * alu.c - Maxwell arithmetic, logic, comparison and conversion instructions -> SPIR-V.
  *
  * Operand A is a register (bits 8-15) and the destination is bits 0-7, for all of these.
- * Operand B comes in forms (register, immediate, constant buffer): operand_b() picks it.
+ * Operand B comes in forms (register, a number in the instruction, a shader constant): operand_b() picks it.
+ * Words used below: a predicate is a true/false register (P0-P6, PT = always true); a lane is one
+ * of the 32 pixels or vertices a GPU core works on together (a "warp"; Vulkan says "subgroup").
  */
 #include "translate_internal.h"
 

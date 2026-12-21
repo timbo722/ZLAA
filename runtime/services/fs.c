@@ -2,7 +2,7 @@
  * fs.c - "fsp-srv", the filesystem service.
  *
  *   IStorage     a block of bytes: the game's RomFS (romfs.c builds it from the dump folder)
- *   IFileSystem  files and folders: save data, kept in a folder on the host
+ *   IFileSystem  files and folders: save data, kept in a folder on the phone (or PC)
  *   IFile, IDirectory
  *
  * Save data goes to $LAA_SAVE_DIR, or ~/.local/share/ZLAA/save, then
@@ -91,7 +91,7 @@ static void romfs_storage_dispatch(ServiceObject *self, IpcCall *call) {
 }
 static const ServiceType romfs_storage_type = { "fs:IStorage(RomFS)", romfs_storage_dispatch, NULL };
 
-/* ================================================================ host folder as IFileSystem */
+/* ================================================================ a real folder as IFileSystem */
 /* A journaled folder (save data): the mount and its files share it; never freed (a few per run) */
 typedef struct { char root[2048]; int dirty; } Journal;
 

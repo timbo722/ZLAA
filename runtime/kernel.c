@@ -1,5 +1,5 @@
 /*
- * kernel.c - process state for our Horizon stand-in: memory map, handle table, startup.
+ * kernel.c - our stand-in for the Switch's kernel: the game's memory map, its handles, start-up.
  * Threads and synchronization are in kthread.c.
  */
 #define _GNU_SOURCE          /* memfd_create */
@@ -35,7 +35,7 @@ static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;   /* several thread
 
 static int host_perm(int state, int perm) {
     if (state == MEM_FREE || state == MEM_INACCESSIBLE) return GMEM_NONE;
-    /* The host never runs guest code (it runs the recompiled C), so X just means readable. */
+    /* Game code is never run from this memory (the translated C runs instead), so "executable" just means readable. */
     return (perm & PERM_W) ? GMEM_READ | GMEM_WRITE : (perm & (PERM_R | PERM_X)) ? GMEM_READ : GMEM_NONE;
 }
 
@@ -80,7 +80,7 @@ static int kmem_map_locked(uint64_t addr, uint64_t size, int state, int perm) {
         while (at < nblocks && blocks[at].addr < addr) at++;
         if (insert_block(at, (KBlock){ addr, size, state, perm }) != 0) return -1;
     }
-    /* 3. host protection. Unmapped memory is thrown away, so mapping it again reads zeros. */
+    /* 3. the real memory protection. Memory given back is thrown away, so using it again reads zeros. */
     if (state == MEM_FREE) return gmem_decommit(addr, size);
     return gmem_protect(addr, size, host_perm(state, perm));
 }
@@ -232,9 +232,9 @@ static _Unwind_Reason_Code unwind_frame(struct _Unwind_Context *ctx, void *arg) 
 #endif
 
 static void print_backtrace(void) {
-    /* Recompiled functions are named f_<guest address>, so the host backtrace says which guest
-     * functions were running. They are hidden symbols in the game library: game_lib_symbol
-     * names them from its table; dladdr names the runtime's (exported) functions. */
+    /* Translated functions are named f_<game address>, so the call chain says which of the game's
+     * functions were running. Their names are hidden in the game library: game_lib_symbol
+     * names them from its table; dladdr names the app's own (public) functions. */
     void *frames[48];
 #if defined(__GLIBC__)
     int n = backtrace(frames, 48);
@@ -267,7 +267,7 @@ static void dump_cpu(const CPU *c) {
             c->sp, c->n, c->z, c->c, c->v, c->tpidr_el0, c->tpidrro_el0);
 }
 
-/* A guest C++ object's class, from its vtable (Itanium ABI: vtable[-1] = typeinfo, whose
+/* A C++ object's class in the game, from its table of methods (vtable[-1] = type info, whose
  * second word is the mangled name). NULL if p doesn't look like one. Reads only mapped memory. */
 static const char *guest_class_name(uint64_t p) {
     uint64_t vt, ti, name;
@@ -374,10 +374,10 @@ int kernel_init(const char *exefs_dir, const GameImage *img) {
     if (read_npdm(exefs_dir) != 0) return -1;
     kproc.image = *img;
 
-    /* Modules: .text is code (RX), .rodata read-only code (R), .data + .bss writable */
+    /* Program files: code (read + run), read-only data (read), data and zeroed memory (read + write) */
     for (int k = 0; k < img->count; k++) {
         const GameModule *m = &img->mods[k];
-        uint64_t ro_end = m->data_off;          /* rodata runs up to where data starts */
+        uint64_t ro_end = m->data_off;          /* the read-only data runs up to where the data starts */
         if (kmem_map(m->base + m->text_off, m->ro_off - m->text_off, MEM_CODE, PERM_RX) != 0 ||
             kmem_map(m->base + m->ro_off, ro_end - m->ro_off, MEM_CODE, PERM_R) != 0 ||
             kmem_map(m->base + m->data_off, m->size - m->data_off, MEM_CODE_DATA, PERM_RW) != 0) {
@@ -386,7 +386,7 @@ int kernel_init(const char *exefs_dir, const GameImage *img) {
         }
     }
 
-    /* The user exception context (svcGetInfo 20) lives in a TLS slot, as on hardware */
+    /* The place for crash information (svcGetInfo 20) is a thread-area slot, as on a real Switch */
     kproc.user_exception_ctx = ktls_alloc();
     if (!kproc.user_exception_ctx) return -1;
 

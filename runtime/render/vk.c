@@ -54,7 +54,7 @@ const char *vk_result_name(VkResult r) {
     }
 }
 
-/* Why Vulkan couldn't start, in words for the player (render_error); and what the host shows them when a Vulkan
+/* Why Vulkan couldn't start, in words for the player (render_error); and what the app shows them when a Vulkan
  * call fails for good (Android: a dialog; without a hook only the log has it) */
 char vk_error[400];
 void (*vk_fatal_hook)(const char *message);
@@ -243,7 +243,7 @@ static int create_device(void) {
                                              .pNext = &v11, .bufferDeviceAddress = VK_TRUE,
                                              .timelineSemaphore = VK_TRUE };   /* (submit.c) */
     VkPhysicalDeviceFeatures2 features = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v12 };
-    /* LAA_PIPE_STATS=fs,...: the driver's statistics of those pipelines (registers, spills; pipeline.c) */
+    /* LAA_PIPE_STATS=fs,...: the driver's statistics of those pipelines (registers, values pushed out to memory; pipeline.c) */
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pexec = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR, .pipelineExecutableInfo = VK_TRUE };
     if (getenv("LAA_PIPE_STATS") && has_extension(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) {
@@ -286,7 +286,7 @@ static int create_device(void) {
                                                     .pNext = vk.host_import ? &host : NULL };
     VkPhysicalDeviceProperties2 props = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &subgroup };
     vkGetPhysicalDeviceProperties2(vk.gpu, &props);
-    /* Maxwell shaders' SHFL becomes subgroup shuffle / quad operations, mostly in fragment shaders */
+    /* The game shaders' SHFL (swap values between neighbouring pixels) becomes Vulkan's subgroup shuffle / quad operations, mostly in pixel shaders */
     VkSubgroupFeatureFlags need = VK_SUBGROUP_FEATURE_SHUFFLE_BIT | VK_SUBGROUP_FEATURE_QUAD_BIT;
     if ((subgroup.supportedOperations & need) != need || !(subgroup.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT))
         fprintf(stderr, "vulkan: subgroup shuffle/quad operations in fragment shaders aren't supported (ops %#x, stages %#x)\n",

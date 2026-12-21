@@ -211,7 +211,7 @@ static int block_mode(uint32_t mode, BlockMode *m) {     /* 0: reserved / invali
     return m->range >= 0 && m->range < 12;
 }
 
-/* ---- partitions: which set a texel belongs to (the specification's hash) ---- */
+/* ---- partitions: which set a pixel belongs to (the specification's scrambling formula) ---- */
 static uint32_t hash52(uint32_t p) {
     p ^= p >> 15; p -= p << 17; p += p << 7; p += p << 4;
     p ^= p >> 5;  p += p << 16; p ^= p >> 7; p ^= p >> 3;
@@ -400,7 +400,7 @@ void astc_decode_block(const uint8_t blk[16], int bw, int bh, int srgb, uint8_t 
     sequence_decode(&wb, wr, nweights, wtq, wlow);
     for (int i = 0; i < nweights; i++) w[i] = unquant_weight(wr, wtq[i], wlow[i]);
 
-    /* each texel: its weights (infilled from the grid), its partition, the mix */
+    /* each pixel: its weights (filled in between the grid points), its set, the mix */
     int ds = (1024 + bw / 2) / (bw - 1), dt = (1024 + bh / 2) / (bh - 1), planes = m.dual + 1;
     int small = bw * bh < 31;
     for (int t = 0; t < bh; t++)

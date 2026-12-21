@@ -7,11 +7,11 @@
  * game's memory management works as designed: when a chunk is full we call the game's memory
  * callback, which hands us a new chunk, and a JUMP record links the two.
  *
- * A command handle is simply the guest address of the list's first Cmd.
+ * A command handle is simply the game address of the list's first Cmd.
  *
  * Our records are bigger than the real driver's commands (88 bytes and up; a real one is 8-40 bytes of GPU words),
  * so they don't go into the game's memory itself but into a shadow of its memory pool, SHADOW times as big (reserved,
- * touched only where used): the record for guest address g is at shadow + (g - pool) * SHADOW, and each record takes
+ * touched only where used): the record for game address g is at shadow + (g - pool) * SHADOW, and each record takes
  * only its size / SHADOW of the game's memory. The game sized its command memory for the real driver: with full-size
  * records a scene with more draws (a mod's model with more parts) ran out where the game has no handler (crash).
  */
@@ -35,7 +35,7 @@ static pthread_mutex_t shadows_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic unsigned shadows_gone;                   /* +1 whenever a shadow goes: the threads' last hits are stale */
 static _Thread_local struct { uint64_t storage, size; uint8_t *host; unsigned gone; } last;   /* (no lock when it fits) */
 
-/* Our record at guest address `at` (in a pool's command memory); its shadow made the first time */
+/* Our record at game address `at` (in a pool's command memory); its shadow made the first time */
 Cmd *nvn_cmd_at(uint64_t at) {
     if (last.host && at - last.storage < last.size && last.gone == shadows_gone)
         return (Cmd *)(last.host + (at - last.storage) * SHADOW);
@@ -118,8 +118,8 @@ static void nvnCommandBufferGetMemoryCallbackData(CPU *c) { RET(cmdbuf(ARG(0))->
 
 /* Make room for a record of `size` bytes. If the chunk is full, call the game's callback:
  * void callback(NVNcommandBuffer *, NVNcommandBufferMemoryEvent (0 = out of command memory),
- *               size_t minimum size, void *callback data). It runs guest code on this CPU, so
- * it clobbers the argument registers: callers copy their arguments out first (see Args). */
+ *               size_t minimum size, void *callback data). It runs game code on this CPU struct, so
+ * it overwrites the argument registers: callers copy their arguments out first (see Args). */
 static Cmd *reserve(CPU *c, CommandBuffer *cb, uint32_t op, uint32_t size) {
     uint32_t guest = nvn_cmd_guest_size(size);
     for (int tries = 0; !cb->mem || cb->used + guest + JUMP_SIZE > cb->size; tries++) {
@@ -165,7 +165,7 @@ static Args args_of(CPU *c) {
     return a;
 }
 
-/* Record the call: op, variant, its arguments, and `len` bytes from the guest pointer that is
+/* Record the call: op, variant, its arguments, and `len` bytes from the game pointer that is
  * argument `ptr_arg` (zeros if the pointer is NULL). */
 static Cmd *record(CPU *c, uint32_t op, uint32_t sub, int ptr_arg, uint32_t len) {
     Args a = args_of(c);
@@ -234,7 +234,7 @@ PLAIN(nvnCommandBufferEndTransformFeedback, CMD_TRANSFORM_FEEDBACK, 2)
 PLAIN(nvnCommandBufferPauseTransformFeedback, CMD_TRANSFORM_FEEDBACK, 3)
 PLAIN(nvnCommandBufferResumeTransformFeedback, CMD_TRANSFORM_FEEDBACK, 4)
 
-/* (cmd, const NVNtexturePool *) - the pool object holds the descriptor table pointer */
+/* (cmd, const NVNtexturePool *) - the pool object holds where the table of textures is */
 COPY(nvnCommandBufferSetTexturePool, CMD_SET_TEXTURE_POOL, 0, 1, sizeof(DescriptorPool))
 COPY(nvnCommandBufferSetSamplerPool, CMD_SET_SAMPLER_POOL, 0, 1, sizeof(DescriptorPool))
 

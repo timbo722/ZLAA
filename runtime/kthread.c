@@ -1,7 +1,7 @@
 /*
- * kthread.c - guest threads and the SVCs that make threads wait for each other.
+ * kthread.c - the game's threads and the kernel calls that make threads wait for each other.
  *
- * Every guest thread runs on its own host thread (pthread), so the game's threads really
+ * Every game thread runs on a real thread of its own (pthread), so the game's threads really
  * run in parallel, as on the Switch's 4 cores. All waiting goes through one kernel lock:
  * a thread that has to sleep marks what it waits for (t->wait), then sleeps on its own
  * condition variable until another thread wakes it with a result.
@@ -107,7 +107,7 @@ static int count_waiters(int kind, uint64_t addr) {
 
 /* ================================================================ threads */
 /* A slot in threads[]: a new one, or one whose thread has exited and whose handle the game has
- * closed (nothing can refer to it any more). The old KThread is left allocated: its host
+ * closed (nothing can refer to it any more). The old KThread is left allocated: its real
  * thread may still be on its way out. */
 static int free_slot(void) {
     if (nthreads < MAX_THREADS) return nthreads++;
@@ -239,7 +239,7 @@ KThread *kthread_create_main(uint64_t entry, uint64_t stack_top, int priority, i
 }
 
 int kthread_start_main(KThread *t) {
-    /* It runs on its own thread with a big stack, like every guest thread; the process ends
+    /* It runs on its own thread with a big stack, like every game thread; the program ends
      * with svcExitProcess (which exits the program) or when the main thread exits. */
     klock();
     t->started = 1;
@@ -320,8 +320,8 @@ void svc_get_thread_priority(CPU *c) {
     ret(c, R_SUCCESS);
 }
 
-/* 0x0D SetThreadPriority(handle, priority). Only used to order waiters here: host threads
- * all get the same priority from the host OS. */
+/* 0x0D SetThreadPriority(handle, priority). Only used to order waiting threads here: the real
+ * threads all get the same priority from Android/Linux. */
 void svc_set_thread_priority(CPU *c) {
     KThread *t = thread_from_handle((uint32_t)c->x[0]);
     int prio = (int)(uint32_t)c->x[1];
@@ -342,7 +342,7 @@ void svc_get_thread_core_mask(CPU *c) {
     ret(c, R_SUCCESS);
 }
 
-/* 0x0F SetThreadCoreMask(handle, core, mask). We note the core; the host OS picks real cores. */
+/* 0x0F SetThreadCoreMask(handle, core, mask). We note the core; Android/Linux picks the real cores. */
 void svc_set_thread_core_mask(CPU *c) {
     KThread *t = thread_from_handle((uint32_t)c->x[0]);
     int core = (int)(int32_t)c->x[1];
@@ -458,7 +458,7 @@ void svc_signal_process_wide_key(CPU *c) {
 }
 
 /* ================================================================ address arbiter */
-/* Lower-level waiting on a memory word (the game builds semaphores etc. on these). */
+/* Lower-level waiting on a memory word (the game builds its own counters to wait on with these). */
 enum { ARB_WAIT_IF_LESS_THAN, ARB_DECREMENT_AND_WAIT_IF_LESS_THAN, ARB_WAIT_IF_EQUAL };
 enum { SIG_SIGNAL, SIG_INCREMENT_IF_EQUAL, SIG_MODIFY_BY_WAITING_COUNT_IF_EQUAL };
 

@@ -43,8 +43,8 @@ static struct {
 static uint64_t frames;
 static KEvent *vsync_event, *buffer_event;
 
-/* ---- vsync: a host thread signals the event 60 times a second (LAA_VSYNC_HZ=n: n times: the game's own pace at
- * other rates, a 120 fps test) ---- */
+/* ---- vsync (the screen's refresh): a thread of ours signals the event 60 times a second (LAA_VSYNC_HZ=n: n times:
+ * the game's own pace at other rates, a 120 fps test) ---- */
 static pthread_mutex_t count_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t count_cond = PTHREAD_COND_INITIALIZER;
 static uint64_t vsync_count;                         /* (vsyncs signalled so far: vi_wait_vsyncs) */
@@ -132,7 +132,7 @@ static void pout_flattened(ParcelOut *out, const void *p, uint32_t n) {
     pout(out, p, n);
 }
 
-/* NvMultiFence: how many fences, then 4 x (syncpoint id, value). Zero fences = "ready now". */
+/* NvMultiFence: how many "wait for the GPU" marks, then 4 x (counter id, value). None = "ready now". */
 static void pout_no_fence(ParcelOut *out) {
     uint8_t fence[0x24] = { 0 };
     pout_flattened(out, fence, sizeof fence);

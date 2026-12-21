@@ -53,7 +53,7 @@ typedef struct {
     uint32_t type;                   /* DecoderType: 1 AVC, 2 VP8, 3 VP9 (4 AAC, 5 Vorbis are not ours) */
     uint64_t events[4];              /* nn::os::EventType * for EVENT_* */
     int32_t  width, height;
-    uint64_t in_mem[NIN];            /* guest memory the game copies compressed frames into */
+    uint64_t in_mem[NIN];            /* game memory the game copies compressed frames into */
     int      in_busy[NIN];
     int      out_busy[NOUT];
     struct { int slot; int64_t time; uint32_t flags; } ready[NOUT];
@@ -86,7 +86,7 @@ static struct { int frames; double convert, convert_max, send, send_max, upload,
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static void stat_add(double *sum, double *max, double ms) { *sum += ms; if (ms > *max) *max = ms; }
 
-/* guest functions we call */
+/* the game's functions we call */
 static struct {
     uint64_t signal_event, clear_event;
     uint64_t buffer_set_data, buffer_set_range, buffer_base, buffer_capacity;
@@ -94,7 +94,7 @@ static struct {
 } fn;
 
 /* YUV 4:2:0 -> RGBA, limited range, BT.709 (HD video) or BT.601 coefficients, in 16.16 fixed point.
- * cstep: bytes from one chroma sample to the next, 1 for separate U and V planes (I420), 2 when
+ * cstep: bytes from one colour sample (U/V) to the next, 1 for separate U and V planes (I420), 2 when
  * they are interleaved (NV12: u = the UV plane, v = u + 1). */
 static void yuv_to_rgba(uint8_t *out, int w, int h, const uint8_t *y, int ys, const uint8_t *u, int us,
                         const uint8_t *v, int vs, int cstep, int bt709) {
@@ -106,7 +106,7 @@ static void yuv_to_rgba(uint8_t *out, int w, int h, const uint8_t *y, int ys, co
         int i = 0;
 #ifdef __ARM_NEON
         /* 16 pixels at a time with ARM's vector instructions: the same formula, coefficients scaled
-         * by 128 in 16-bit lanes. Saturating adds are harmless (past the 16-bit range is far past
+         * by 128 in 16-bit numbers. Adds that stop at the limit are harmless (past the 16-bit range is far past
          * 0..255, which the final narrowing clamps to); Y is capped at 235 (white either way) so
          * (Y - 16) * 149 fits. */
         const int16_t ky = 149, kr = bt709 ? 229 : 204, kgu = bt709 ? 27 : 50, kgv = bt709 ? 68 : 104,
@@ -142,7 +142,7 @@ static void yuv_to_rgba(uint8_t *out, int w, int h, const uint8_t *y, int ys, co
     }
 }
 
-/* Strings handed to guest functions must be in guest memory: copied there once. */
+/* Strings handed to the game's functions must be in the game's memory: copied there once. */
 static uint64_t strings, strings_used;
 static uint64_t guest_string(const char *s) {
     uint64_t a = strings + strings_used;
@@ -328,7 +328,7 @@ static void mc_open(VideoDecoder *d) {
     }
 }
 
-/* The decoder's output layout: pixel format, bytes per row, rows before the chroma plane */
+/* The decoder's output layout: pixel format, bytes per row, rows before the colour (U/V) plane */
 static void mc_read_format(VideoDecoder *d) {
     AMediaFormat *f = AMediaCodec_getOutputFormat(d->mc);
     if (!f) return;
@@ -546,7 +546,7 @@ static void destroy(CPU *c, VideoDecoder *d) {
     pthread_mutex_lock(&decoders_lock);
     for (int i = 0; i < MAX_DECODERS; i++) if (decoders[i] == d) decoders[i] = NULL;
     pthread_mutex_unlock(&decoders_lock);
-    /* the input buffers' guest memory is kept for the next decoder (see decoder_ctor) */
+    /* the input buffers' game memory is kept for the next decoder (see decoder_ctor) */
 #ifdef LAA_HAVE_VPX
     if (d->codec_open) vpx_codec_destroy(&d->codec);
     d->codec_open = 0;
