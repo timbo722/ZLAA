@@ -568,6 +568,13 @@ int emit_alu(T *t, const Inst *in) {
         }
         return 1;
     }
+    case OP_PSET: {                                  /* two predicates combined, then a third: true or false into a register */
+        uint32_t ab = bool_op(t, (int)bits(w, 24, 2), get_pred_operand(t, (int)bits(w, 12, 3), bit(w, 15)),
+                              get_pred_operand(t, (int)bits(w, 29, 3), bit(w, 32)));
+        uint32_t r = bool_op(t, (int)bits(w, 45, 2), ab, get_pred_operand(t, (int)bits(w, 39, 3), bit(w, 42)));
+        set_u(t, rd, select_(t, t->t_u32, r, cu(t, bit(w, 44) ? 0x3F800000u : 0xFFFFFFFFu), cu(t, 0)));
+        return 1;
+    }
     case OP_PSETP: {
         uint32_t p1 = get_pred_operand(t, (int)bits(w, 12, 3), bit(w, 15));
         uint32_t p2 = get_pred_operand(t, (int)bits(w, 29, 3), bit(w, 32));

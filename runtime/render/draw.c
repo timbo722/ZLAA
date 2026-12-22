@@ -1273,7 +1273,8 @@ static void draw(const Cmd *r, int indexed) {
     uint32_t nw = 0, nb = 0, ni = 0, dyn[2 * RENDER_DYNAMIC_CBUFS] = { 0 };   /* (in binding order: vertex, fragment) */
     fill_stage(vs, SHADER_VERTEX, writes, &nw, buffers, &nb, images, &ni, dyn);
     fill_stage(fs, SHADER_FRAGMENT, writes, &nw, buffers, &nb, images, &ni, dyn + vk.dynamic_cbufs);
-    VkDescriptorSet set = get_set(render_set_layout(), writes, nw);
+    int wide = vs->info.ntextures > RENDER_LAYOUT_TEXTURES || fs->info.ntextures > RENDER_LAYOUT_TEXTURES;
+    VkDescriptorSet set = get_set(render_set_layout(wide), writes, nw);
     if (render_prof_on) render_prof[1] += prof_clock() - prof_t0;
     int began;
     PROF(2, began = begin_rendering());
@@ -1335,7 +1336,7 @@ static void draw(const Cmd *r, int indexed) {
         stats.pipeline_binds++;
     }
     if (!known || bound.set != set || memcmp(bound.dyn, dyn, sizeof bound.dyn)) {
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipeline_layout(), 0, 1, &set, 2 * vk.dynamic_cbufs, dyn);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipeline_layout(wide), 0, 1, &set, 2 * vk.dynamic_cbufs, dyn);
         bound.set = set;
         stats.set_binds++;
         memcpy(bound.dyn, dyn, sizeof bound.dyn);

@@ -133,6 +133,37 @@ static double compile_clock(void) { struct timespec t; clock_gettime(CLOCK_MONOT
 
 static unsigned shader_bucket(uint64_t code) { return (unsigned)((code >> 6) * 0x9E3779B1u >> 22) & (SHADER_BUCKETS - 1); }
 
+/* How many textures the wide layout holds per shader (make_layouts): all a shader can have, where the GPU allows it */
+static uint32_t wide_textures(void) {
+    uint32_t n = SHADER_MAX_TEXTURES;
+    if (vk.limits.maxPerStageDescriptorSamplers < n) n = vk.limits.maxPerStageDescriptorSamplers;
+    if (vk.limits.maxPerStageDescriptorSampledImages < n) n = vk.limits.maxPerStageDescriptorSampledImages;
+    return n > RENDER_LAYOUT_TEXTURES ? n : RENDER_LAYOUT_TEXTURES;
+}
+
+/* The shaders that need the wide layout: hardly any, so a short list (read without the lock) */
+static VkShaderModule wide_modules[64];
+static int nwide;
+static pthread_mutex_t wide_lock = PTHREAD_MUTEX_INITIALIZER;
+static void add_wide(VkShaderModule m) {
+    pthread_mutex_lock(&wide_lock);
+    if (nwide < 64) {
+        wide_modules[nwide] = m;
+        __atomic_store_n(&nwide, nwide + 1, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&wide_lock);
+}
+static void forget_wide(VkShaderModule m) {          /* (the driver may give a freed shader's handle to another) */
+    pthread_mutex_lock(&wide_lock);
+    for (int i = 0; i < nwide; i++) if (wide_modules[i] == m) wide_modules[i] = VK_NULL_HANDLE;
+    pthread_mutex_unlock(&wide_lock);
+}
+static int is_wide(VkShaderModule m) {
+    int n = __atomic_load_n(&nwide, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++) if (wide_modules[i] == m) return 1;
+    return 0;
+}
+
 /* Translate one shader into a new HostShader (not in the table yet). `ahead`: on the translating
  * thread, which leaves out the debugging options (they touch the main thread's state). */
 static HostShader *make_shader(uint64_t code, uint64_t control, int stage, uint32_t extra_outputs, int ahead) {
@@ -223,8 +254,9 @@ static HostShader *make_shader(uint64_t code, uint64_t control, int stage, uint3
         const uint8_t *src = patched ? patched : p;
         int ok = shader_translate(src, avail, stage, p + c_off, c_size, control ? gptr(control) : NULL, options, extra_outputs, code, &s->info) == 0;
         free(patched);
-        if (ok && s->info.ntextures > RENDER_LAYOUT_TEXTURES) {   /* (not in the set layout: never seen so far) */
-            snprintf(s->info.error, sizeof s->info.error, "%u textures, the layout has %d", s->info.ntextures, RENDER_LAYOUT_TEXTURES);
+        uint32_t most = stage == SHADER_COMPUTE ? RENDER_LAYOUT_TEXTURES : wide_textures();
+        if (ok && s->info.ntextures > most) {
+            snprintf(s->info.error, sizeof s->info.error, "%u textures, the layout has %u", s->info.ntextures, most);
             fprintf(stderr, "render: shader %#llx: %s\n", (unsigned long long)code, s->info.error);
             ok = 0;
         }
@@ -232,6 +264,7 @@ static HostShader *make_shader(uint64_t code, uint64_t control, int stage, uint3
             VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                             .codeSize = s->info.words * 4, .pCode = s->info.spirv };
             VK_CHECK(vkCreateShaderModule(vk.device, &ci, NULL, &s->module));
+            if (s->info.ntextures > RENDER_LAYOUT_TEXTURES) add_wide(s->module);
             s->constants = code + c_off;
             s->constants_size = c_size;
         }
@@ -241,7 +274,7 @@ static HostShader *make_shader(uint64_t code, uint64_t control, int stage, uint3
 
 static void free_shader(HostShader *s) {
     if (s->compute) vkDestroyPipeline(vk.device, s->compute, NULL);
-    if (s->module) vkDestroyShaderModule(vk.device, s->module, NULL);
+    if (s->module) { forget_wide(s->module); vkDestroyShaderModule(vk.device, s->module, NULL); }
     shader_free(&s->info);
     free(s);
 }
@@ -486,15 +519,15 @@ void render_adopt_shaders(void) {
 
 /* ================================================================ layouts */
 
-static VkDescriptorSetLayout set_layout;
-static VkPipelineLayout pipeline_layout;
+static VkDescriptorSetLayout set_layout, wide_set_layout;
+static VkPipelineLayout pipeline_layout, wide_layout;
 
 static VkDescriptorSetLayout compute_set_layout;
 static VkPipelineLayout compute_layout;
 
-/* A set layout for some stages: per stage, 18 uniform buffers (fewer if the GPU allows fewer) and RENDER_LAYOUT_TEXTURES textures */
-static void make_layout(const int *stages, int nstages, VkDescriptorSetLayout *set, VkPipelineLayout *layout) {
-    VkDescriptorSetLayoutBinding b[2 * (18 + RENDER_LAYOUT_TEXTURES)];
+/* A set layout for some stages: per stage, 18 uniform buffers (fewer if the GPU allows fewer) and `textures` textures */
+static void make_layout(const int *stages, int nstages, uint32_t textures, VkDescriptorSetLayout *set, VkPipelineLayout *layout) {
+    VkDescriptorSetLayoutBinding b[2 * (18 + SHADER_MAX_TEXTURES)];
     uint32_t n = 0;
     for (int s = 0; s < nstages; s++) {
         VkShaderStageFlags flag = stages[s] == SHADER_VERTEX ? VK_SHADER_STAGE_VERTEX_BIT
@@ -503,7 +536,7 @@ static void make_layout(const int *stages, int nstages, VkDescriptorSetLayout *s
         for (uint32_t i = 0; i < vk.stage_cbufs; i++)    /* (dynamic: the offset comes at bind time) */
             b[n++] = (VkDescriptorSetLayoutBinding){ base + SHADER_CBUF_BINDING + i,
                 i < vk.dynamic_cbufs ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, flag, NULL };
-        for (uint32_t i = 0; i < RENDER_LAYOUT_TEXTURES; i++)
+        for (uint32_t i = 0; i < textures; i++)
             b[n++] = (VkDescriptorSetLayoutBinding){ base + SHADER_TEXTURE_BINDING + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, flag, NULL };
     }
     VkDescriptorSetLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -514,16 +547,18 @@ static void make_layout(const int *stages, int nstages, VkDescriptorSetLayout *s
     VK_CHECK(vkCreatePipelineLayout(vk.device, &pi, NULL, layout));
 }
 
-/* graphics: one layout for everything (vertex and fragment) */
+/* graphics: one layout for everything (vertex and fragment), and a wide one for the few pairs with a shader that uses more
+ * than RENDER_LAYOUT_TEXTURES textures (in Animal Village's cave: 18; before 2026-12-22 it wasn't drawn) */
 static void make_layouts(void) {
     static const int graphics[2] = { SHADER_VERTEX, SHADER_FRAGMENT }, compute[1] = { SHADER_COMPUTE };
-    make_layout(graphics, 2, &set_layout, &pipeline_layout);
-    make_layout(compute, 1, &compute_set_layout, &compute_layout);
+    make_layout(graphics, 2, RENDER_LAYOUT_TEXTURES, &set_layout, &pipeline_layout);
+    if (wide_textures() > RENDER_LAYOUT_TEXTURES) make_layout(graphics, 2, wide_textures(), &wide_set_layout, &wide_layout);
+    make_layout(compute, 1, RENDER_LAYOUT_TEXTURES, &compute_set_layout, &compute_layout);
 }
 
 static pthread_once_t layouts_once = PTHREAD_ONCE_INIT;   /* (the translating thread may be first) */
-VkDescriptorSetLayout render_set_layout(void) { pthread_once(&layouts_once, make_layouts); return set_layout; }
-VkPipelineLayout render_pipeline_layout(void) { pthread_once(&layouts_once, make_layouts); return pipeline_layout; }
+VkDescriptorSetLayout render_set_layout(int wide) { pthread_once(&layouts_once, make_layouts); return wide ? wide_set_layout : set_layout; }
+VkPipelineLayout render_pipeline_layout(int wide) { pthread_once(&layouts_once, make_layouts); return wide ? wide_layout : pipeline_layout; }
 VkDescriptorSetLayout render_compute_set_layout(void) { pthread_once(&layouts_once, make_layouts); return compute_set_layout; }
 VkPipelineLayout render_compute_layout(void) { pthread_once(&layouts_once, make_layouts); return compute_layout; }
 
@@ -785,7 +820,7 @@ static VkPipeline create(const PipelineKey *k) {
     VkGraphicsPipelineCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri,
         .stageCount = 2, .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia,
         .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
-        .pColorBlendState = &cbs, .pDynamicState = &dy, .layout = render_pipeline_layout() };
+        .pColorBlendState = &cbs, .pDynamicState = &dy, .layout = render_pipeline_layout(is_wide(k->vs) || is_wide(k->fs)) };
     if (render_pass_objects()) {                     /* (draw.c begins passes with render pass objects) */
         ci.pNext = NULL;
         ci.renderPass = render_compatible_pass(k->ncolor, k->color_format, k->depth_format);
@@ -928,7 +963,7 @@ static void start_compile_threads(void) {        /* (main thread) */
     /* (on a CPU renderer too: it keeps no compiled code between runs, so every run would start cold and skip
      * draws while compiles run: things popping in; it is slow anyway) */
     sync_pipelines = getenv("LAA_SYNC_PIPELINES") != NULL || vk.cpu_renderer;
-    render_pipeline_layout();                    /* (made before any thread can use it) */
+    render_pipeline_layout(0);                   /* (made before any thread can use it) */
     int threads = getenv("LAA_COMPILE_THREADS") ? atoi(getenv("LAA_COMPILE_THREADS")) : COMPILE_THREADS;
     for (int i = 0; !sync_pipelines && i < threads; i++) {
         pthread_t t;

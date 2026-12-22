@@ -125,7 +125,7 @@ HostShader *render_shader(uint64_t code, uint64_t control, int stage, uint32_t e
  * set of bindings (draw.c). The Thor allows 32 per set: 16 for each of two shaders. Other GPUs may allow fewer (8 is all
  * Vulkan promises): vk.dynamic_cbufs is how many of them, from c0 up, really are. */
 #define RENDER_DYNAMIC_CBUFS 16
-#define RENDER_LAYOUT_TEXTURES 16   /* textures per shader in a set of bindings (the game's shaders use up to 14;
+#define RENDER_LAYOUT_TEXTURES 16   /* textures per shader in a set of bindings (the game's shaders use up to 14, one 18;
                                      * the Adreno copies the whole set at each draw: 32 made that copy twice as big) */
 void render_capture_print(uint64_t frame);       /* LAA_DEBUG_VS (pipeline.c) */
 void render_guard_init(void);                    /* LAA_SHADER_GUARD (pipeline.c) */
@@ -163,8 +163,9 @@ void render_draw_copies(VkCommandBuffer cmd, VkImageView src_view, uint32_t src_
                                                     blend: src laid over dst by its opacity) */
 void render_load_pipeline_keys(const char *path);   /* remembered pipelines (pipeline.c), from vk.c */
 void render_save_pipeline_keys(const char *path);
-VkPipelineLayout render_pipeline_layout(void);
-VkDescriptorSetLayout render_set_layout(void);
+/* wide: for a shader with more than RENDER_LAYOUT_TEXTURES textures (either of the two) */
+VkPipelineLayout render_pipeline_layout(int wide);
+VkDescriptorSetLayout render_set_layout(int wide);
 VkPipelineLayout render_compute_layout(void);    /* compute shaders: their own set of bindings (numbered from SHADER_COMPUTE * 64) */
 VkDescriptorSetLayout render_compute_set_layout(void);
 VkPipeline render_compute_pipeline(HostShader *cs);
