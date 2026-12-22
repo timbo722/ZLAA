@@ -80,7 +80,7 @@ static int main_build_id(const char *exefs_dir, char hex[17]) {
 int game_lib_build_id(const char *exefs_dir, char id[17]) { return main_build_id(exefs_dir, id); }
 
 /* Copy src -> dst by way of dst.tmp (so a half-copied library is never opened), read-only, with src's
- * modification time: a later import with another size or time replaces it */
+ * modification time: a newer import replaces it */
 static int copy_file(const char *src, const char *dst, const struct stat *st) {
     char tmp[4300];
     snprintf(tmp, sizeof tmp, "%s.tmp", dst);
@@ -105,11 +105,15 @@ static char last_features[256];                     /* (abi_matches: the last fi
 static int last_wide;                                /* (... it has the Fill Screen sites) */
 static char found_features[256];                     /* (game_lib_find: the features of the library it found) */
 static int abi_matches(const char *path, const struct stat *st) {
-    static char last_path[4200];
-    static off_t last_size;
-    static time_t last_time;
-    static int last;
-    if (strcmp(path, last_path) == 0 && st->st_size == last_size && st->st_mtime == last_time) return last;
+    /* (a few files are remembered: the menu asks about the imported and the installed one again and again) */
+    static struct Known { char path[4400]; off_t size; time_t time; int fits; char features[256]; } known[4];
+    static int next;
+    for (int i = 0; i < 4; i++)
+        if (strcmp(path, known[i].path) == 0 && st->st_size == known[i].size && st->st_mtime == known[i].time) {
+            snprintf(last_features, sizeof last_features, "%s", known[i].features);
+            last_wide = strstr(last_features, "wide-aspect") != NULL;
+            return known[i].fits;
+        }
     int fd = open(path, O_RDONLY), found = 0, feat = 0;
     static char buf[1 << 20];
     char features[256] = "";
@@ -125,12 +129,15 @@ static int abi_matches(const char *path, const struct stat *st) {
         memmove(buf, buf + len - keep, keep);
     }
     if (fd >= 0) close(fd);
-    snprintf(last_path, sizeof last_path, "%s", path);
-    last_size = st->st_size;
-    last_time = st->st_mtime;
+    struct Known *k = &known[next++ % 4];
+    snprintf(k->path, sizeof k->path, "%s", path);
+    k->size = st->st_size;
+    k->time = st->st_mtime;
+    k->fits = found;
+    snprintf(k->features, sizeof k->features, "%s", features);
     snprintf(last_features, sizeof last_features, "%s", features);
     last_wide = strstr(features, "wide-aspect") != NULL;
-    return last = found;
+    return found;
 }
 
 int game_lib_outdated(const char *path) {
@@ -173,18 +180,29 @@ static void lib_name(const char *exefs_dir, const char *id, int with_mods, char 
     snprintf(name, size, *key ? "libgame-%s-%s.so" : "libgame-%s.so", id, key);
 }
 
+/* Does the library in an import folder (it fits this app) replace the installed one at path? Only when that one is
+ * missing or outdated, or the import is newer. (Before 2026-12-22 any import that differed won: an old one left in
+ * the import folder overwrote what Build Game had just made.) An installed copy keeps its import's time. */
+static int import_wins(const struct stat *in, const char *path) {
+    struct stat have;
+    if (stat(path, &have) != 0) return 1;
+    if (in->st_mtime == have.st_mtime && in->st_size == have.st_size) return 0;   /* (the same one) */
+    return in->st_mtime >= have.st_mtime || !abi_matches(path, &have);
+}
+
 /* 0 = the library named name is there and fits, 1 = not there, 2 = only outdated ones; *wide: it has the Fill
  * Screen sites (wide may be NULL) */
 static int find_named(const char *exefs_dir, const char *lib_dir, const char *import_dir, const char *name, int *wide) {
-    char path[4400];
+    char path[4400], installed[4400];
     struct stat st;
+    snprintf(installed, sizeof installed, "%s/%s", lib_dir, name);
     int imp = find_import(exefs_dir, import_dir, name, path, sizeof path, &st);
-    if (imp == 1) {                                  /* (an import that fits wins, as in game_lib_load) */
+    if (imp == 1 && import_wins(&st, installed)) {   /* (as in game_lib_load) */
         abi_matches(path, &st);
         if (wide) *wide = last_wide, snprintf(found_features, sizeof found_features, "%s", last_features);
         return 0;
     }
-    snprintf(path, sizeof path, "%s/%s", lib_dir, name);
+    snprintf(path, sizeof path, "%s", installed);
     if (stat(path, &st) == 0) {
         int ok = abi_matches(path, &st);
         if (wide) *wide = last_wide, snprintf(found_features, sizeof found_features, "%s", last_features);
@@ -229,11 +247,11 @@ int game_lib_load(const char *exefs_dir, const char *lib_dir, const char *import
     mods_code_built_in(with_mods);
     snprintf(path, sizeof path, "%s/%s", lib_dir, name);
 
-    /* a library put in an import folder (built on a PC and copied over) replaces ours */
-    struct stat in, have;
+    /* a library put in an import folder (built on a PC and copied over) replaces ours if it is newer */
+    struct stat in;
     char src[4400];
     if (find_import(exefs_dir, import_dir, name, src, sizeof src, &in) == 1 &&   /* (outdated ones are left there) */
-        (stat(path, &have) != 0 || have.st_size != in.st_size || have.st_mtim.tv_sec != in.st_mtim.tv_sec)) {
+        import_wins(&in, path)) {
         mkdir(lib_dir, 0755);
         printf("game: copying %s (%lld MB) to %s\n", src, (long long)in.st_size >> 20, lib_dir);
         if (copy_file(src, path, &in) != 0) return -1;
