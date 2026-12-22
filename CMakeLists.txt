@@ -134,7 +134,7 @@ find_package(SDL3 CONFIG)
 if(SDL3_FOUND)
     target_sources(recomp_runtime PRIVATE runtime/render/vk.c runtime/render/render.c runtime/render/image.c
                                           runtime/render/submit.c runtime/render/draw.c runtime/render/buffer.c
-                                          runtime/render/pipeline.c runtime/render/astc.c)
+                                          runtime/render/pipeline.c runtime/render/astc.c runtime/render/bc.c)
     target_link_libraries(recomp_runtime PRIVATE laa_shader)
     # PRIVATE: the game's generated code needn't see SDL (its compile flags stay the same)
     target_link_libraries(recomp_runtime PRIVATE SDL3::SDL3)

@@ -349,7 +349,7 @@ static void warm_up(const HostShader *vs, const HostShader *fs) {
     k.topology = 4;                                  /* triangles */
     k.depth_test = k.depth_write = 1;
     k.depth_func = 2;                                /* LESS */
-    k.depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
+    k.depth_format = render_host_format(VK_FORMAT_D24_UNORM_S8_UINT);
     for (uint32_t c = fs->info.color_outputs; c; c >>= 1) k.color_format[k.ncolor++] = VK_FORMAT_R8G8B8A8_UNORM;
     k.channel_mask = 0xFFFFFFFFu;
     k.logic_op = 3;                                  /* (COPY: none) */
@@ -492,7 +492,7 @@ static VkPipelineLayout pipeline_layout;
 static VkDescriptorSetLayout compute_set_layout;
 static VkPipelineLayout compute_layout;
 
-/* A set layout for some stages: per stage, 18 uniform buffers and RENDER_LAYOUT_TEXTURES textures */
+/* A set layout for some stages: per stage, 18 uniform buffers (fewer if the GPU allows fewer) and RENDER_LAYOUT_TEXTURES textures */
 static void make_layout(const int *stages, int nstages, VkDescriptorSetLayout *set, VkPipelineLayout *layout) {
     VkDescriptorSetLayoutBinding b[2 * (18 + RENDER_LAYOUT_TEXTURES)];
     uint32_t n = 0;
@@ -500,9 +500,9 @@ static void make_layout(const int *stages, int nstages, VkDescriptorSetLayout *s
         VkShaderStageFlags flag = stages[s] == SHADER_VERTEX ? VK_SHADER_STAGE_VERTEX_BIT
                                 : stages[s] == SHADER_COMPUTE ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
         uint32_t base = (uint32_t)stages[s] * SHADER_STAGE_BINDINGS;
-        for (uint32_t i = 0; i < 18; i++)                /* (c0..c15 dynamic: the offset comes at bind time) */
+        for (uint32_t i = 0; i < vk.stage_cbufs; i++)    /* (dynamic: the offset comes at bind time) */
             b[n++] = (VkDescriptorSetLayoutBinding){ base + SHADER_CBUF_BINDING + i,
-                i < RENDER_DYNAMIC_CBUFS ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, flag, NULL };
+                i < vk.dynamic_cbufs ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, flag, NULL };
         for (uint32_t i = 0; i < RENDER_LAYOUT_TEXTURES; i++)
             b[n++] = (VkDescriptorSetLayoutBinding){ base + SHADER_TEXTURE_BINDING + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, flag, NULL };
     }

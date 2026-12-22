@@ -92,6 +92,79 @@ static int export_dedicated(void) {
     return dedicated;
 }
 
+/* Prefer a memory type Vulkan says the CPU can see and keeps up to date; on the Thor every
+ * exportable type behaves alike (memtest), so any will do otherwise. */
+static uint32_t export_memory_type(uint32_t type_bits) {
+    int i = vk_find_memory_type(type_bits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    return i >= 0 ? (uint32_t)i : (uint32_t)__builtin_ctz(type_bits);
+}
+
+/* Vulkan only promises that such memory can be passed between Vulkan drivers, not that the CPU can map the file handle
+ * and see what the GPU writes: the Adreno allows it, other drivers may not, and the game's screen would stay black. So
+ * try it once at start-up, with a small buffer: the CPU writes the first half, the GPU copies it to the second half,
+ * and the CPU must find it there. NULL: it works; else what went wrong. */
+const char *render_pool_test(void) {
+    enum { SIZE = 0x20000, HALF = SIZE / 2 };
+    const char *wrong = NULL;
+    void *pages = MAP_FAILED;
+    int fd = -1;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    if (vk_lacks("share")) return "test";
+    VkExternalMemoryBufferCreateInfo ext = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
+    VkBufferCreateInfo bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &ext, .size = SIZE, .usage = POOL_USAGE };
+    if (vkCreateBuffer(vk.device, &bi, NULL, &buffer) != VK_SUCCESS) return "no buffer";
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(vk.device, buffer, &req);
+    VkMemoryDedicatedAllocateInfo ded = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .buffer = buffer };
+    VkExportMemoryAllocateInfo ex = { .sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+        .pNext = export_dedicated() ? &ded : NULL, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
+    VkMemoryAllocateFlagsInfo flags = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .pNext = &ex,
+                                        .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT };
+    VkMemoryAllocateInfo mi = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &flags,
+                                .allocationSize = req.size, .memoryTypeIndex = export_memory_type(req.memoryTypeBits) };
+    VkMemoryGetFdInfoKHR gi = { .sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
+                                .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
+    if (vkAllocateMemory(vk.device, &mi, NULL, &memory) != VK_SUCCESS) { wrong = "no exportable memory"; goto done; }
+    if (vkBindBufferMemory(vk.device, buffer, memory, 0) != VK_SUCCESS) { wrong = "binding failed"; goto done; }
+    gi.memory = memory;
+    if (vkGetMemoryFdKHR(vk.device, &gi, &fd) != VK_SUCCESS) { wrong = "no file handle"; goto done; }
+    pages = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (pages == MAP_FAILED) { wrong = "the CPU can't map it"; goto done; }
+    uint32_t *word = pages;
+    for (uint32_t i = 0; i < HALF / 4; i++) { word[i] = i * 0x9E3779B1u + 1; word[HALF / 4 + i] = 0; }
+    VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = vk.pool,
+                                       .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
+    VK_CHECK(vkAllocateCommandBuffers(vk.device, &ai, &cmd));
+    VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    VK_CHECK(vkBeginCommandBuffer(cmd, &begin));
+    VkBufferCopy copy = { 0, HALF, HALF };
+    vkCmdCopyBuffer(cmd, buffer, buffer, 1, &copy);
+    VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                           .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    VK_CHECK(vkEndCommandBuffer(cmd));
+    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
+    VK_CHECK(vkQueueSubmit(vk.queue, 1, &si, VK_NULL_HANDLE));
+    VK_CHECK(vkQueueWaitIdle(vk.queue));
+    if (memcmp(pages, (uint8_t *)pages + HALF, HALF)) {
+        /* (nothing is freed: we may have written over the driver's own data, and freeing it then crashed llvmpipe) */
+        fprintf(stderr, "render: shared memory test: the two see different contents\n");
+        return "the two see different contents";
+    }
+done:
+    if (wrong) fprintf(stderr, "render: shared memory test: %s\n", wrong);
+    if (cmd) vkFreeCommandBuffers(vk.device, vk.pool, 1, &cmd);
+    if (pages != MAP_FAILED) munmap(pages, SIZE);
+    vkDestroyBuffer(vk.device, buffer, NULL);
+    if (memory) vkFreeMemory(vk.device, memory, NULL);
+    return wrong;
+}
+
 /* The pool's Vulkan memory, set up outside the game's memory with the pool's contents copied in (*pages): the slow
  * part, done without the GPU lock (render_pool_prepare); render_pool_created then puts the pages in place. */
 static int export_prepare(uint64_t storage, uint64_t size, Import *out, void **pages_out) {
@@ -108,19 +181,13 @@ static int export_prepare(uint64_t storage, uint64_t size, Import *out, void **p
     VK_CHECK(vkCreateBuffer(vk.device, &bi, NULL, &out->buffer));
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(vk.device, out->buffer, &req);
-    /* Prefer a memory type Vulkan says the CPU can see and keeps up to date; on the Thor every
-     * exportable type behaves alike (memtest), so any will do otherwise. */
-    uint32_t type = (uint32_t)__builtin_ctz(req.memoryTypeBits);
-    VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    for (uint32_t i = 0; i < vk.memory_props.memoryTypeCount; i++)
-        if ((req.memoryTypeBits >> i & 1) && (vk.memory_props.memoryTypes[i].propertyFlags & want) == want) { type = i; break; }
     VkMemoryDedicatedAllocateInfo ded = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .buffer = out->buffer };
     VkExportMemoryAllocateInfo ex = { .sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
         .pNext = export_dedicated() ? &ded : NULL, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT };
     VkMemoryAllocateFlagsInfo flags = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .pNext = &ex,
                                         .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT };
     VkMemoryAllocateInfo mi = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &flags,
-                                .allocationSize = req.size, .memoryTypeIndex = type };
+                                .allocationSize = req.size, .memoryTypeIndex = export_memory_type(req.memoryTypeBits) };
     VkResult r = vkAllocateMemory(vk.device, &mi, NULL, &out->memory);
     if (r != VK_SUCCESS) {
         fprintf(stderr, "render: pool %#llx (+%#llx): vkAllocateMemory %s\n", (unsigned long long)storage,

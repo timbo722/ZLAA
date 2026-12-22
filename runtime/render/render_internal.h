@@ -24,7 +24,7 @@ typedef struct HostImage {
     int needs_upload;                /* the game's memory has newer pixels than the image */
     int layout_ready;                /* moved to VK_IMAGE_LAYOUT_GENERAL */
     int gpu_written;                 /* drawn into: the image is newer than the game's memory */
-    int astc_decode;                 /* ASTC the GPU can't read: decoded to plain RGBA when copied to the GPU */
+    int decode;                      /* the GPU can't use the texture's own format: DECODE_* (image.c), done when copied to the GPU */
     VkFormat view_format;            /* the other format views may have (sRGB <-> UNORM twin), or UNDEFINED */
     uint64_t hash;                   /* a fingerprint of its memory when last copied to the GPU (to see the game's CPU writes, image.c) */
     uint64_t checked;                /* frame of the last hash check */
@@ -38,6 +38,11 @@ typedef struct HostImage {
 } HostImage;
 
 VkFormat render_vk_format(uint32_t nvn_format);
+/* The format our image gets for a texture of format f: f itself, or one every GPU has when this GPU can't use f */
+VkFormat render_host_format(VkFormat f);
+/* For an image with `decode` set: w x hgt pixels from the game's format (rows `row` bytes apart) to the image's own */
+uint32_t render_decoded_bytes(const HostImage *h);   /* bytes per decoded pixel */
+void render_decode(const HostImage *h, const uint8_t *in, size_t row, uint32_t w, uint32_t hgt, uint8_t *out, size_t out_row);
 VkImageAspectFlags render_aspects(VkFormat f);
 HostImage *render_image(const Texture *t);       /* find or create; NULL for unsupported formats */
 HostImage *render_image_find(uint64_t texture);  /* find only */
@@ -91,6 +96,7 @@ void render_barrier(VkCommandBuffer cmd);
 void *render_staging(uint64_t size, uint64_t *offset);
 VkBuffer render_staging_buffer(void);
 /* Shader constants written by the CPU (e.g. our c0), valid until work is next sent */
+const char *render_pool_test(void);              /* (buffer.c, at start-up) can the CPU and this GPU share memory? NULL, or what went wrong */
 extern unsigned render_pool_generation;          /* (buffer.c: pools added or removed) */
 extern unsigned render_pool_removals;            /* (buffer.c: pools removed) */
 void *render_uniforms(uint32_t size, VkBuffer *buffer, VkDeviceSize *offset);
@@ -116,7 +122,8 @@ typedef struct HostShader {
 HostShader *render_shader(uint64_t code, uint64_t control, int stage, uint32_t extra_outputs);
 /* Each shader's constant blocks c0..c15 are bound with their position given at draw time (Vulkan's
  * "dynamic uniform buffers"), so draws that differ only in where their constants are can share one
- * set of bindings (draw.c). The Thor allows 32 per set: 16 for each of two shaders. */
+ * set of bindings (draw.c). The Thor allows 32 per set: 16 for each of two shaders. Other GPUs may allow fewer (8 is all
+ * Vulkan promises): vk.dynamic_cbufs is how many of them, from c0 up, really are. */
 #define RENDER_DYNAMIC_CBUFS 16
 #define RENDER_LAYOUT_TEXTURES 16   /* textures per shader in a set of bindings (the game's shaders use up to 14;
                                      * the Adreno copies the whole set at each draw: 32 made that copy twice as big) */

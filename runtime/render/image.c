@@ -9,6 +9,7 @@
  */
 #include "render_internal.h"
 #include "astc.h"
+#include "bc.h"
 #include "png.h"
 #include <pthread.h>
 #include <math.h>
@@ -101,7 +102,7 @@ static void create(HostImage *h) {
     const TexDesc *d = &h->desc;
     TexShape s;
     tex_shape(d, &s);
-    h->format = host_format(render_vk_format(d->format), &h->astc_decode);
+    h->format = host_format(render_vk_format(d->format), &h->decode);
     h->aspects = render_aspects(h->format);
     h->width = s.width;
     h->height = s.height;
@@ -109,9 +110,8 @@ static void create(HostImage *h) {
     h->layers = s.layers;
     h->levels = s.levels;
     int depth_stencil = !(h->aspects & VK_IMAGE_ASPECT_COLOR_BIT);
-    int compressed = s.fmt->bw > 1 && !h->astc_decode;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (!compressed) usage |= depth_stencil ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (s.fmt->bw == 1) usage |= depth_stencil ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     /* Views in another format only where the format has an sRGB/UNORM twin, and with the list
      * of the two: an image that may be viewed in any format loses the Adreno's framebuffer
      * compression (UBWC, the Adreno's own), which made clears, copies and passes 2-4x slower on the Thor. */
@@ -172,6 +172,25 @@ static VkFormat srgb_twin(VkFormat f) {
     return VK_FORMAT_UNDEFINED;
 }
 
+static int is_bc(VkFormat f) { return f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_BC7_SRGB_BLOCK; }
+static int is_d24(VkFormat f) { return f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_X8_D24_UNORM_PACK32; }
+
+/* bc.c's name for a BC format, or -1 when it can't decode it */
+static int bc_format(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_BC1_RGB_UNORM_BLOCK: case VK_FORMAT_BC1_RGB_SRGB_BLOCK: return BC1_RGB;
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: return BC1_RGBA;
+    case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK: return BC2;
+    case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK: return BC3;
+    case VK_FORMAT_BC4_UNORM_BLOCK: return BC4_U;
+    case VK_FORMAT_BC4_SNORM_BLOCK: return BC4_S;
+    case VK_FORMAT_BC5_UNORM_BLOCK: return BC5_U;
+    case VK_FORMAT_BC5_SNORM_BLOCK: return BC5_S;
+    case VK_FORMAT_BC7_UNORM_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK: return BC7;
+    default: return -1;
+    }
+}
+
 /* Can this GPU sample (and, for uncompressed formats, render to) images of this format? */
 static int format_supported(VkFormat f) {
     static uint8_t known[256];                       /* 0 unknown, 1 yes, 2 no (formats < 256 only) */
@@ -179,27 +198,74 @@ static int format_supported(VkFormat f) {
     VkFormatProperties p;
     vkGetPhysicalDeviceFormatProperties(vk.gpu, f, &p);
     int ok = (p.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+    if (render_aspects(f) & VK_IMAGE_ASPECT_DEPTH_BIT) ok = ok && (p.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    if ((is_bc(f) && vk_lacks("bc")) || (is_d24(f) && vk_lacks("d24"))) ok = 0;
     if (f < 256) known[f] = ok ? 1 : 2;
     if (!ok && is_astc(f)) {
         static int said;
         if (!said++) fprintf(stderr, "render: this GPU can't sample ASTC textures: decoding them on the CPU\n");
     } else if (!ok) {
-        fprintf(stderr, "render: this GPU can't use texture format %d\n", (int)f);
+        fprintf(stderr, "render: this GPU can't use texture format %d%s\n", (int)f,
+                is_d24(f) ? ": using 32-bit depth" : bc_format(f) >= 0 ? ": decoding it on the CPU" : "");
     }
     return ok;
 }
 
-/* The format of our image for a texture of format f: f itself, or RGBA8 for ASTC we decode. */
+/* How the pixels of an image whose format the GPU can't use are converted (HostImage.decode) */
+enum { DECODE_NONE, DECODE_ASTC, DECODE_BC, DECODE_D24 };
+
+/* The format of our image for a texture of format f: f itself, or when this GPU can't use f, one that every GPU has
+ * and that holds the same picture (UNDEFINED: there is none) */
 static VkFormat host_format(VkFormat f, int *decode) {
-    *decode = is_astc(f) && !format_supported(f);
-    if (!*decode) return f;
-    return (f - VK_FORMAT_ASTC_4x4_UNORM_BLOCK) & 1 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    *decode = DECODE_NONE;
+    if (f == VK_FORMAT_UNDEFINED || format_supported(f)) return f;
+    if (is_astc(f)) {
+        *decode = DECODE_ASTC;
+        return (f - VK_FORMAT_ASTC_4x4_UNORM_BLOCK) & 1 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    }
+    if (is_d24(f)) {                                 /* (Vulkan promises D24S8 or D32S8; GPUs based on AMD's have only D32S8) */
+        *decode = DECODE_D24;
+        return f == VK_FORMAT_D24_UNORM_S8_UINT ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT;
+    }
+    if (bc_format(f) < 0) return VK_FORMAT_UNDEFINED;
+    *decode = DECODE_BC;
+    switch (f) {
+    case VK_FORMAT_BC4_UNORM_BLOCK: return VK_FORMAT_R8_UNORM;
+    case VK_FORMAT_BC4_SNORM_BLOCK: return VK_FORMAT_R8_SNORM;
+    case VK_FORMAT_BC5_UNORM_BLOCK: return VK_FORMAT_R8G8_UNORM;
+    case VK_FORMAT_BC5_SNORM_BLOCK: return VK_FORMAT_R8G8_SNORM;
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK: return VK_FORMAT_R8G8B8A8_SRGB;
+    default: return VK_FORMAT_R8G8B8A8_UNORM;
+    }
+}
+
+VkFormat render_host_format(VkFormat f) { int decode; return host_format(f, &decode); }
+
+uint32_t render_decoded_bytes(const HostImage *h) {
+    return h->decode == DECODE_BC ? (uint32_t)bc_pixel_bytes((BcFormat)bc_format(render_vk_format(h->desc.format))) : 4;
+}
+
+void render_decode(const HostImage *h, const uint8_t *in, size_t row, uint32_t w, uint32_t hgt, uint8_t *out, size_t out_row) {
+    if (h->decode == DECODE_BC) {
+        bc_decode((BcFormat)bc_format(render_vk_format(h->desc.format)), in, row, w, hgt, out, out_row);
+    } else if (h->decode == DECODE_D24) {            /* the low 24 bits: 0 = 0.0, all ones = 1.0 (stencil isn't copied) */
+        for (uint32_t y = 0; y < hgt; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t v;
+                memcpy(&v, in + y * row + x * 4, 4);
+                float d = (float)((double)(v & 0xFFFFFF) / 0xFFFFFF);
+                memcpy(out + y * out_row + x * 4, &d, 4);
+            }
+    } else {
+        const FormatInfo *fmt = nvn_format(h->desc.format);
+        astc_decode(in, row, w, hgt, fmt->bw, fmt->bh, h->format == VK_FORMAT_R8G8B8A8_SRGB, out, out_row);
+    }
 }
 
 HostImage *render_image(const Texture *t) {
     if (!t || !t->address || render_vk_format(t->d.format) == VK_FORMAT_UNDEFINED) return NULL;
-    VkFormat f = render_vk_format(t->d.format);
-    if (!format_supported(f) && !is_astc(f)) return NULL;
+    if (render_host_format(render_vk_format(t->d.format)) == VK_FORMAT_UNDEFINED) return NULL;
     unsigned b = bucket_of(t->address);
     for (HostImage *h = buckets[b]; h; h = h->next)
         if (h->address == t->address && same_image(&h->desc, &t->d)) return h;
@@ -463,14 +529,15 @@ void render_upload(HostImage *h) {
     h->checked = frame_no;
     TexShape s;
     tex_shape(&h->desc, &s);
-    uint64_t total = 0, most = 0;                   /* (most: the largest level, for ASTC decoding) */
+    uint32_t texel = h->decode ? render_decoded_bytes(h) : 0;
+    uint64_t total = 0, most = 0;                   /* (most: the largest level, for decoding) */
     for (uint32_t lv = 0; lv < s.levels; lv++) {
         LevelShape l = tex_level(&s, lv);
         uint64_t blocks = (uint64_t)l.wb * s.fmt->bytes * l.hb * l.depth;
-        total += (h->astc_decode ? (uint64_t)l.width * l.height * l.depth * 4 : blocks) * s.layers;
+        total += (h->decode ? (uint64_t)l.width * l.height * l.depth * texel : blocks) * s.layers;
         if (blocks > most) most = blocks;
     }
-    uint8_t *blocks = h->astc_decode ? malloc(most) : NULL;
+    uint8_t *blocks = h->decode ? malloc(most) : NULL;
     uint64_t offset;
     if (render_tracing())
         fprintf(stderr, "render: upload %#llx %ux%ux%u fmt %#x levels %u layers %u flags %#x: %llu bytes%s\n", (unsigned long long)h->address,
@@ -483,22 +550,23 @@ void render_upload(HostImage *h) {
     for (uint32_t lv = 0; lv < s.levels && lv < 16; lv++) {
         LevelShape l = tex_level(&s, lv);
         uint64_t row = (uint64_t)l.wb * s.fmt->bytes, slice = row * l.hb;
-        uint64_t out_slice = h->astc_decode ? (uint64_t)l.width * l.height * 4 : slice;
+        uint64_t out_slice = h->decode ? (uint64_t)l.width * l.height * texel : slice;
         copies[ncopies++] = (VkBufferImageCopy){
             .bufferOffset = offset + at,
-            .bufferRowLength = h->astc_decode ? l.width : l.wb * s.fmt->bw,
-            .bufferImageHeight = h->astc_decode ? l.height : l.hb * s.fmt->bh,
+            .bufferRowLength = h->decode ? l.width : l.wb * s.fmt->bw,
+            .bufferImageHeight = h->decode ? l.height : l.hb * s.fmt->bh,
             .imageSubresource = { h->aspects & VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT
                                                                           : VK_IMAGE_ASPECT_DEPTH_BIT, lv, 0, s.layers },
             .imageExtent = { l.width, l.height, l.depth },
         };
         for (uint32_t layer = 0; layer < s.layers; layer++, at += out_slice * l.depth) {
-            if (h->astc_decode) {                    /* block-linear -> rows of blocks -> RGBA */
+            if (h->decode) {                         /* block-linear -> rows of blocks -> pixels */
                 uint32_t region[6] = { 0, 0, 0, l.wb, l.hb, l.depth };
-                tex_copy_level(gptr(h->address + layer * layer_size + l.offset), blocks, &s, &l, region, row, slice, 1);
+                if (h->desc.flags & TEXTURE_FLAG_LINEAR)
+                    for (uint32_t y = 0; y < l.hb; y++) memcpy(blocks + y * row, gptr(h->address + y * h->desc.stride), row);
+                else tex_copy_level(gptr(h->address + layer * layer_size + l.offset), blocks, &s, &l, region, row, slice, 1);
                 for (uint32_t z = 0; z < l.depth; z++)
-                    astc_decode(blocks + z * slice, row, l.width, l.height, s.fmt->bw, s.fmt->bh,
-                                h->format == VK_FORMAT_R8G8B8A8_SRGB, out + at + z * out_slice, (size_t)l.width * 4);
+                    render_decode(h, blocks + z * slice, row, l.width, l.height, out + at + z * out_slice, (size_t)l.width * texel);
             } else if (h->desc.flags & TEXTURE_FLAG_LINEAR) {
                 for (uint32_t y = 0; y < l.hb; y++) memcpy(out + at + y * row, gptr(h->address + y * h->desc.stride), row);
             } else {
@@ -539,7 +607,7 @@ void render_texels_written(uint64_t texture, uint32_t level, uint32_t layer, con
     for (HostImage *h = buckets[bucket_of(t->address)]; h; h = h->next) {
         if (h->address != t->address || !same_image(&h->desc, &t->d)) continue;
         if (h->needs_upload) continue;               /* not uploaded yet: the full upload will see it */
-        if (h->astc_decode) { h->needs_upload = 1; continue; }   /* (decoded: simply upload it all again) */
+        if (h->decode) { h->needs_upload = 1; continue; }   /* (decoded: simply upload it all again) */
         TexShape s;
         tex_shape(&h->desc, &s);
         if (level >= s.levels || layer >= s.layers || (h->desc.flags & TEXTURE_FLAG_LINEAR)) continue;
@@ -744,7 +812,7 @@ VkImageView render_image_view(HostImage *h, const TextureView *view, int dim, in
     if (view->set & VIEW_FORMAT) {
         int decode;
         VkFormat f = render_vk_format(view->format);
-        if (f != VK_FORMAT_UNDEFINED) format = h->astc_decode ? host_format(f, &decode) : f;
+        if (f != VK_FORMAT_UNDEFINED) format = h->decode ? host_format(f, &decode) : f;
     }
     if (format != h->format && format != h->view_format) {   /* (not seen in this game so far) */
         static int warned;

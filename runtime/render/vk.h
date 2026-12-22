@@ -93,12 +93,16 @@ typedef struct {
     VkDeviceSize import_alignment;
     int fd_export;                   /* otherwise VK_KHR_external_memory_fd: the game's graphics memory is GPU memory shared with the CPU (buffer.c) */
     VkPhysicalDeviceLimits limits;
+    uint32_t dynamic_cbufs;          /* constant blocks per shader bound with a dynamic offset (at most RENDER_DYNAMIC_CBUFS) */
+    uint32_t stage_cbufs;            /* constant blocks one shader can have at all (18 = all the game could use) */
     VkPipelineCache pipeline_cache;  /* the driver's compiled shaders, kept between runs */
 } Vk;
 extern Vk vk;
 
 /* vk.c */
 int vk_init(void *sdl_window);               /* 0 on success */
+/* Tests: LAA_GPU_LACKS=bc,d24,dynamic,share,quad: act as if this GPU couldn't do these */
+int vk_lacks(const char *what);
 int vk_create_swapchain(uint32_t width, uint32_t height);
 int vk_recreate_surface(void);                /* (Android: back from the background) */
 uint32_t vk_memory_type(uint32_t type_bits, VkMemoryPropertyFlags want);   /* exits if there is none */

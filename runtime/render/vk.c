@@ -121,6 +121,26 @@ static int create_instance(void) {
     return 0;
 }
 
+int vk_lacks(const char *what) {
+    const char *list = getenv("LAA_GPU_LACKS");
+    size_t n = strlen(what);
+    for (const char *p = list; p && *p; p = strchr(p, ','), p = p ? p + 1 : NULL)
+        if (strncmp(p, what, n) == 0 && (p[n] == ',' || !p[n])) return 1;
+    return 0;
+}
+
+/* How the constant blocks are bound depends on the GPU's limits (needed before the first pipeline is made) */
+static void read_limits(const VkPhysicalDeviceLimits *l) {
+    vk.limits = *l;
+    uint32_t dynamic = vk_lacks("dynamic") ? 8 : l->maxDescriptorSetUniformBuffersDynamic;
+    vk.stage_cbufs = l->maxPerStageDescriptorUniformBuffers < 18 ? l->maxPerStageDescriptorUniformBuffers : 18;
+    vk.dynamic_cbufs = dynamic / 2 < RENDER_DYNAMIC_CBUFS ? dynamic / 2 : RENDER_DYNAMIC_CBUFS;   /* (two shaders share a set) */
+    if (vk.dynamic_cbufs > vk.stage_cbufs) vk.dynamic_cbufs = vk.stage_cbufs;
+    if (vk.dynamic_cbufs < RENDER_DYNAMIC_CBUFS || vk.stage_cbufs < 18)
+        fprintf(stderr, "vulkan: this GPU allows fewer uniform buffers: %u per shader, %u of them with a dynamic offset\n",
+                vk.stage_cbufs, vk.dynamic_cbufs);
+}
+
 /* Prefer a real GPU over a CPU renderer; it must have a queue that draws and presents. */
 static int pick_gpu(void) {
     VkPhysicalDevice gpus[16];
@@ -161,6 +181,7 @@ static int pick_gpu(void) {
             driver.driverName, driver.driverInfo, p.driverVersion);
     snprintf(vk.gpu_name, sizeof vk.gpu_name, "%s", p.deviceName);
     vk.api_version = p.apiVersion;
+    read_limits(&p.limits);
     return 0;
 }
 
@@ -199,12 +220,19 @@ static int create_device(void) {
         VkPhysicalDeviceVulkan11Features h11 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &h12 };
         VkPhysicalDeviceFeatures2 have = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &h11 };
         vkGetPhysicalDeviceFeatures2(vk.gpu, &have);
+        /* the game's shaders swap values between neighbouring pixels (SHFL): Vulkan's subgroup operations */
+        VkPhysicalDeviceSubgroupProperties sg = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES };
+        VkPhysicalDeviceProperties2 sp = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &sg };
+        vkGetPhysicalDeviceProperties2(vk.gpu, &sp);
+        int quad = (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) && (sg.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) &&
+                   !vk_lacks("quad");
         char missing[200] = "";
         const struct { VkBool32 has; const char *name; } needs[] = {
             { h13.dynamicRendering, "dynamic rendering" }, { h11.shaderDrawParameters, "shader draw parameters" },
             { h12.bufferDeviceAddress, "buffer device addresses" }, { h12.timelineSemaphore, "timeline semaphores" },
             { has_extension(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) || has_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME),
               "shared memory (external memory)" },
+            { quad, "quad operations in pixel shaders" },
         };
         for (size_t i = 0; i < sizeof needs / sizeof *needs; i++)
             if (!needs[i].has) snprintf(missing + strlen(missing), sizeof missing - strlen(missing), "%s%s", missing[0] ? ", " : "", needs[i].name);
@@ -272,9 +300,9 @@ static int create_device(void) {
     VkResult made = vkCreateDevice(vk.gpu, &ci, NULL, &vk.device);
     if (made != VK_SUCCESS)
         return cant_start("This device's graphics driver (%s) refused to start (%s).", vk.gpu_name, vk_result_name(made));
-    /* compressed textures the GPU can't sample: ASTC is decoded on the CPU (astc.c); BC has no decoder yet */
+    /* compressed textures the GPU can't sample: decoded on the CPU (astc.c, bc.c) */
     fprintf(stderr, "vulkan: compressed textures: BC %s, ASTC %s\n",
-            supported.textureCompressionBC ? "native" : "NOT SUPPORTED (those textures will be missing)",
+            supported.textureCompressionBC && !vk_lacks("bc") ? "native" : "decoded on the CPU",
             supported.textureCompressionASTC_LDR ? "native" : "decoded on the CPU");
 #define VK_LOAD_DEVICE(name) name = (PFN_##name)vkGetDeviceProcAddr(vk.device, #name);
     VK_DEVICE_FUNCTIONS(VK_LOAD_DEVICE)
@@ -307,7 +335,6 @@ static int create_device(void) {
                     !!(f & VK_FORMAT_FEATURE_BLIT_SRC_BIT), !!(f & VK_FORMAT_FEATURE_BLIT_DST_BIT));
         }
     }
-    vk.limits = props.properties.limits;
     vk.import_alignment = vk.host_import ? host.minImportedHostPointerAlignment : 0;
     if (vk.fd_export) fprintf(stderr, "vulkan: memory pools are exported GPU memory mapped at their guest addresses\n");
     else if (!vk.host_import)
@@ -316,6 +343,12 @@ static int create_device(void) {
                                     .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
                                     .queueFamilyIndex = vk.queue_family };
     VK_CHECK(vkCreateCommandPool(vk.device, &pci, NULL, &vk.pool));
+    if (vk.fd_export) {
+        const char *wrong = render_pool_test();
+        if (wrong)
+            return cant_start("This device's graphics driver (%s) can't share the game's memory with the graphics processor (%s).",
+                              vk.gpu_name, wrong);
+    }
     return 0;
 }
 

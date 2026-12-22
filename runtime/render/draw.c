@@ -6,7 +6,6 @@
  * records Vulkan commands for them.
  */
 #include "render_internal.h"
-#include "astc.h"
 #include "png.h"
 #include "render/shader/builtin/builtin_shaders.h"
 #include <stdio.h>
@@ -91,8 +90,8 @@ static VkDescriptorSet new_set(VkDescriptorSetLayout layout) {
     render_cmd();                                    /* (recording first: starting it empties the pool) */
     VkDescriptorPool *pool = &descriptor_pools[render_context()];
     if (!*pool) {
-        VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096 * 4 },
-                                          { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 4096 * 2 * RENDER_DYNAMIC_CBUFS },
+        VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096 * 2 * (18 - vk.dynamic_cbufs) },
+                                          { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 4096 * 2 * vk.dynamic_cbufs },
                                           { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096 * 8 } };
         VkDescriptorPoolCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 4096,
                                           .poolSizeCount = 3, .pPoolSizes = sizes };
@@ -158,8 +157,8 @@ static VkDescriptorPool kept_pool(void) {
     for (;;) {
         for (int i = 0; i < KEPT_POOLS; i++)
             if (!kept_pools[i].pool) {
-                VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, KEPT_SETS * 2 * (18 - RENDER_DYNAMIC_CBUFS) },
-                                                  { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, KEPT_SETS * 2 * RENDER_DYNAMIC_CBUFS },
+                VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, KEPT_SETS * 2 * (18 - vk.dynamic_cbufs) },
+                                                  { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, KEPT_SETS * 2 * vk.dynamic_cbufs },
                                                   { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, KEPT_SETS * 2 * RENDER_LAYOUT_TEXTURES } };
                 VkDescriptorPoolCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = KEPT_SETS,
                                                   .poolSizeCount = 3, .pPoolSizes = sizes };
@@ -506,7 +505,7 @@ static void draw_copy(HostImage *src, HostImage *dst, const VkOffset3D sb[2], co
 static int draws_copy(const HostImage *src, const HostImage *dst, const VkImageSubresourceLayers *ss, const VkImageSubresourceLayers *ds) {
     static int blit = -1;
     if (blit < 0) blit = getenv("LAA_BLIT_COPIES") != NULL;
-    if (blit || src->depth > 1 || dst->depth > 1 || ss->mipLevel || ds->mipLevel || ss->baseArrayLayer || ds->baseArrayLayer ||
+    if (blit || dst->decode || src->depth > 1 || dst->depth > 1 || ss->mipLevel || ds->mipLevel || ss->baseArrayLayer || ds->baseArrayLayer ||
         ss->layerCount != 1 || ds->layerCount != 1 || !(dst->aspects & VK_IMAGE_ASPECT_COLOR_BIT))
         return 0;
     return can_blit(src->format, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
@@ -617,14 +616,13 @@ static void copy_buffer_image(uint64_t address, const ImageRef *ref, int to_buff
     VkBuffer buffer;
     VkDeviceSize offset;
     uint8_t *staged = NULL;
-    if (h->astc_decode) {                            /* ASTC we decode: blocks from the buffer -> RGBA */
-        if (to_buffer) { warn_once("ASTC texture readback", 0); return; }
-        uint64_t out_row = (uint64_t)ext.width * 4, out_image = out_row * ext.height;
+    if (h->decode) {                                 /* a format we decode: from the buffer -> pixels */
+        if (to_buffer) { warn_once("readback of a texture in a format this GPU can't use", h->desc.format); return; }
+        uint64_t out_row = (uint64_t)ext.width * render_decoded_bytes(h), out_image = out_row * ext.height;
         uint32_t images = ext.depth > sub.layerCount ? ext.depth : sub.layerCount;
         staged = render_staging(out_image * images, &offset);
         for (uint32_t i = 0; i < images; i++)
-            astc_decode(gptr(address + i * image), row, ext.width, ext.height, s.fmt->bw, s.fmt->bh,
-                        h->format == VK_FORMAT_R8G8B8A8_SRGB, staged + i * out_image, out_row);
+            render_decode(h, gptr(address + i * image), row, ext.width, ext.height, staged + i * out_image, out_row);
         buffer = render_staging_buffer();
         c.bufferRowLength = ext.width;
         c.bufferImageHeight = ext.height;
@@ -909,13 +907,14 @@ static void c0_keep(VkBuffer b, VkDeviceSize off) {
 }
 
 /* The stage's bindings (their set comes later: get_set), and its constant buffers'
- * dynamic offsets: dyn[slot] for c0..c15 */
+ * dynamic offsets: dyn[slot] for the first vk.dynamic_cbufs */
 static int fill_stage(HostShader *sh, int stage, VkWriteDescriptorSet *writes, uint32_t *nw,
                       VkDescriptorBufferInfo *buffers, uint32_t *nb, VkDescriptorImageInfo *images, uint32_t *ni,
                       uint32_t *dyn) {
     uint32_t base = (uint32_t)stage * SHADER_STAGE_BINDINGS;
     for (int slot = 0; slot < 18; slot++) {
         if (!(sh->info.cbuf_mask >> slot & 1)) continue;
+        if (slot >= (int)vk.stage_cbufs) { warn_once("more uniform buffers in a shader than this GPU allows", (uint64_t)slot); continue; }
         VkDescriptorBufferInfo *bi = &buffers[(*nb)++];
         *bi = (VkDescriptorBufferInfo){ zero_buffer(), 0, 0x10000 };
         uint64_t addr = 0, size = 0;
@@ -950,7 +949,7 @@ static int fill_stage(HostShader *sh, int stage, VkWriteDescriptorSet *writes, u
                 warn_once("uniform buffer not usable", addr);
             }
         }
-        int dynamic = slot < RENDER_DYNAMIC_CBUFS;
+        int dynamic = slot < (int)vk.dynamic_cbufs;
         if (dynamic) {                               /* the offset at bind time, the set without it */
             dyn[slot] = (uint32_t)bi->offset;
             bi->offset = 0;
@@ -1119,7 +1118,7 @@ static void dispatch(const Cmd *r, int indirect) {
     render_end_rendering();                          /* (no dispatches while rendering) */
     VkCommandBuffer cmd = render_cmd();
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, render_compute_layout(), 0, 1, &set, RENDER_DYNAMIC_CBUFS, dyn);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, render_compute_layout(), 0, 1, &set, vk.dynamic_cbufs, dyn);
     if (indirect) {
         VkBuffer b;
         VkDeviceSize off;
@@ -1273,7 +1272,7 @@ static void draw(const Cmd *r, int indexed) {
     VkDescriptorImageInfo images[2 * SHADER_MAX_TEXTURES];
     uint32_t nw = 0, nb = 0, ni = 0, dyn[2 * RENDER_DYNAMIC_CBUFS] = { 0 };   /* (in binding order: vertex, fragment) */
     fill_stage(vs, SHADER_VERTEX, writes, &nw, buffers, &nb, images, &ni, dyn);
-    fill_stage(fs, SHADER_FRAGMENT, writes, &nw, buffers, &nb, images, &ni, dyn + RENDER_DYNAMIC_CBUFS);
+    fill_stage(fs, SHADER_FRAGMENT, writes, &nw, buffers, &nb, images, &ni, dyn + vk.dynamic_cbufs);
     VkDescriptorSet set = get_set(render_set_layout(), writes, nw);
     if (render_prof_on) render_prof[1] += prof_clock() - prof_t0;
     int began;
@@ -1336,7 +1335,7 @@ static void draw(const Cmd *r, int indexed) {
         stats.pipeline_binds++;
     }
     if (!known || bound.set != set || memcmp(bound.dyn, dyn, sizeof bound.dyn)) {
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipeline_layout(), 0, 1, &set, 2 * RENDER_DYNAMIC_CBUFS, dyn);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipeline_layout(), 0, 1, &set, 2 * vk.dynamic_cbufs, dyn);
         bound.set = set;
         stats.set_binds++;
         memcpy(bound.dyn, dyn, sizeof bound.dyn);
