@@ -142,6 +142,7 @@ KEvent *kevent_new(const char *name);
 uint32_t kevent_readable_handle(KEvent *e);
 void kevent_signal(KEvent *e);
 void kevent_clear(KEvent *e);
+int kevent_handled(KEvent *e);   /* the game took its last signal and waits for the next */
 
 /* The kernel calls for threads and waiting, in kthread.c */
 void svc_create_thread(CPU *c);

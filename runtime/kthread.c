@@ -651,6 +651,22 @@ KEvent *kevent_new(const char *name) {
     return e;
 }
 
+/* Has the game dealt with the event's last signal: is it cleared, and a thread asleep on it again? */
+int kevent_handled(KEvent *e) {
+    int handled = 0;
+    klock();
+    for (int k = 0; k < nthreads && !e->signaled && !handled; k++) {
+        KThread *t = threads[k];
+        if (t->wait != WAIT_SYNC) continue;
+        for (int i = 0; i < t->n_wait_handles; i++) {
+            KHandle *h = khandle_get(t->wait_handles[i]);
+            if (h && h->type == KOBJ_READABLE_EVENT && h->obj == e) handled = 1;
+        }
+    }
+    kunlock();
+    return handled;
+}
+
 uint32_t kevent_readable_handle(KEvent *e) { return khandle_new(KOBJ_READABLE_EVENT, e); }
 
 void kevent_signal(KEvent *e) {

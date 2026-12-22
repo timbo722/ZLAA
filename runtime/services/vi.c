@@ -67,6 +67,12 @@ void vi_wait_vsync_count(uint64_t target) {
     pthread_mutex_unlock(&count_lock);
 }
 
+/* Wait until the game's own thread has counted the last vsync (it then sleeps until the next): at most 2 ms */
+void vi_wait_vsync_counted(void) {
+    struct timespec step = { 0, 50000 };
+    for (int i = 0; i < 20 && vsync_event && !kevent_handled(vsync_event); i++) nanosleep(&step, NULL);
+}
+
 static void *vsync_thread(void *arg) {
     (void)arg;
     struct timespec next;

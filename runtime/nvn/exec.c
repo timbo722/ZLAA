@@ -667,6 +667,9 @@ static void half_rate_wait(void) {
     if (!on) { last = 0; return; }
     if (last) vi_wait_vsync_count(last + 2);
     last = vi_vsync_count();
+    /* the game reads its own vsync counter right after this. Its counting thread wakes at the same moment as we do: when
+     * the game read first, it saw one vsync instead of two and lost an update (0-5% of the speed, by the run) */
+    vi_wait_vsync_counted();
 }
 
 void nvn_present(const Window *w, uint64_t texture) {
