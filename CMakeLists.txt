@@ -90,7 +90,7 @@ add_library(recomp_runtime STATIC runtime/recomp_runtime.c runtime/recomp_crypto
             runtime/guest_memory.c runtime/nso_loader.c runtime/kernel.c runtime/kthread.c runtime/svc.c
             runtime/ipc.c runtime/services/sm.c runtime/services/lm.c
             runtime/services/applet.c runtime/services/apm.c
-            runtime/services/misc.c runtime/services/nvdrv.c runtime/gpu/gpu.c
+            runtime/services/misc.c runtime/services/nfp.c runtime/services/nvdrv.c runtime/gpu/gpu.c
             runtime/services/time.c runtime/services/fs.c runtime/romfs.c runtime/mods.c runtime/mod_files.c runtime/cheats.c
             runtime/services/acc.c runtime/services/set.c
             runtime/services/hid.c runtime/services/vi.c

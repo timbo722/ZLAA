@@ -30,6 +30,7 @@ static const struct { const char *name; ServiceObject *(*create)(void); } regist
     { "pctl:r", service_pctl_create },
     { "aoc:u", service_aoc_create },
     { "mm:u", service_mm_create },
+    { "nfp:user", service_nfp_create },
     { "prepo:u", service_prepo_create },
     { "prepo:a", service_prepo_create },
     { "prepo:s", service_prepo_create },
