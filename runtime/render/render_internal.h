@@ -112,13 +112,15 @@ typedef struct HostShader {
     struct HostShader *next;
     uint64_t code;
     int stage;
-    uint32_t extra_outputs;          /* vertex shaders: outputs added so they match what the pixel shader reads (shader_translate) */
+    uint32_t extra_outputs;          /* vertex shaders: outputs added so they match what the pixel shader reads (bits 0-15), and
+                                      * inputs that are whole numbers (bits 16-31, where vk.typed_inputs: draw.c) (shader_translate) */
     VkShaderModule module;           /* 0: translation failed (info.error says why) */
     ShaderInfo info;
     uint64_t constants;              /* the game address and size of its constants (c1) */
     uint32_t constants_size;
     VkPipeline compute;              /* compute shaders: their pipeline (made on first use) */
 } HostShader;
+int render_vertex_is_uint(uint32_t nvn_format);
 HostShader *render_shader(uint64_t code, uint64_t control, int stage, uint32_t extra_outputs);
 /* Each shader's constant blocks c0..c15 are bound with their position given at draw time (Vulkan's
  * "dynamic uniform buffers"), so draws that differ only in where their constants are can share one

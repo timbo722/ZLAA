@@ -182,6 +182,9 @@ static int pick_gpu(void) {
     snprintf(vk.gpu_name, sizeof vk.gpu_name, "%s", p.deviceName);
     vk.api_version = p.apiVersion;
     read_limits(&p.limits);
+    /* A vertex input declared as a decimal number while its data are whole numbers: Vulkan doesn't say what the shader
+     * gets. The Adreno (vendor 0x5143) passes the bits on, which is what we need; elsewhere the shader is made to match. */
+    vk.typed_inputs = p.vendorID != 0x5143 || vk_lacks("mixed");
     return 0;
 }
 

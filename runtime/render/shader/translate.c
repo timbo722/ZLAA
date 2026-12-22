@@ -261,7 +261,7 @@ static uint32_t builtin_var(T *t, SpvStorageClass sc, uint32_t type, SpvBuiltIn 
 static uint32_t attr_var(T *t, int output, int i) {
     uint32_t *slot = output ? &t->out_attr[i] : &t->in_attr[i];
     if (*slot) return *slot;
-    *slot = io_var(t, output ? SpvStorageClassOutput : SpvStorageClassInput, t->t_v4f);
+    *slot = io_var(t, output ? SpvStorageClassOutput : SpvStorageClassInput, !output && t->uint_inputs >> i & 1 ? t->t_v4u : t->t_v4f);
     spv_op(&t->s, SEC_DECO, SpvOpDecorate, 3, *slot, SpvDecorationLocation, (uint32_t)i);
     if (!output && t->stage == SHADER_FRAGMENT) {
         /* how the rasterizer interpolates it: from the shader header's input map */
@@ -308,6 +308,11 @@ static uint32_t frag_coord(T *t) {
 
 /* Read the 32-bit attribute at address `addr` (input side): as uint bits */
 static uint32_t read_attribute(T *t, uint32_t addr) {
+    if (addr >= 0x80 && addr < 0x280 && t->uint_inputs >> ((addr - 0x80) / 16) & 1) {   /* (whole numbers: read as they are) */
+        uint32_t chain = spv_id(&t->s), var = attr_var(t, 0, (int)(addr - 0x80) / 16);
+        spv_op(&t->s, SEC_BODY, SpvOpAccessChain, 4, ptr_type(t, SpvStorageClassInput, t->t_u32), chain, var, cu(t, (addr / 4) & 3));
+        return load(t, t->t_u32, chain);
+    }
     if (addr >= 0x80 && addr < 0x280) {
         uint32_t v = load(t, t->t_f32, component_ptr(t, SpvStorageClassInput, attr_var(t, 0, (int)(addr - 0x80) / 16), (addr / 4) & 3));
         return bitcast(t, t->t_u32, v);
@@ -1452,7 +1457,7 @@ void shader_constants(const uint8_t *control, uint32_t *offset, uint32_t *size) 
 
 int shader_translate(const uint8_t *code, size_t size, int stage, const uint8_t *constants,
                      uint32_t constants_size, const uint8_t *control, int options, uint32_t extra_outputs,
-                     uint64_t id, ShaderInfo *info) {
+                     uint32_t uint_inputs, uint64_t id, ShaderInfo *info) {
     memset(info, 0, sizeof *info);
     info->stage = stage;
     for (int i = 0; i < 3; i++) info->local_size[i] = 1;
@@ -1466,6 +1471,7 @@ int shader_translate(const uint8_t *code, size_t size, int stage, const uint8_t 
     t->info = info;
     t->stage = stage;
     t->options = options;
+    t->uint_inputs = stage == SHADER_VERTEX ? uint_inputs : 0;
     t->id = id;
     t->c1 = constants;
     t->c1_size = constants_size;

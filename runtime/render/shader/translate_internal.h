@@ -59,6 +59,7 @@ typedef struct {
     int uses_quad, uses_shuffle;     /* SHFL: exchanging values between neighbouring pixels being shaded together */
     int uses_demote;                 /* KIL (drop this pixel) done the gentler way (SHADER_KIL_DEMOTE) */
     uint32_t in_attr[32], out_attr[32];
+    uint32_t uint_inputs;            /* the vertex inputs that hold whole numbers (bit i: location i) */
     uint32_t in_position, in_front_facing, in_vertex_index, in_instance_index, in_base_instance, frag_coord, in_lane;
     uint32_t in_local_id, in_workgroup_id, t_v3u;
     uint32_t out_position, out_point_size, out_layer, out_viewport, out_clip[8], out_color[8], out_depth;

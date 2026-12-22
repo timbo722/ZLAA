@@ -51,7 +51,8 @@ typedef struct {
  * are in the control section, see shader_constants()). control: the NVN control section
  * (compute: the workgroup size is there), or NULL. extra_outputs (vertex): also declare these
  * generic outputs (bit i: location i) even if the shader never writes them, because the
- * fragment shader reads them and Vulkan requires a matching output. Returns 0 on success; on
+ * fragment shader reads them and Vulkan requires a matching output. uint_inputs (vertex): these
+ * inputs hold whole numbers and are declared so (the shader gets the same bits). Returns 0 on success; on
  * failure info->error says why. */
 enum { SHADER_GL_DEPTH = 1,         /* vertex: clip-space z is -w..w (OpenGL/NVN default) -> 0..w */
        SHADER_DEBUG_CONST = 2,       /* fragment (debugging): colour outputs 0.5, no KIL; with
@@ -94,7 +95,7 @@ extern uint32_t shader_dispatch_warn;    /* with SHADER_GUARD_REPORT: jumps afte
 /* id: the shader's address (what SHADER_GUARD_REPORT writes) */
 int shader_translate(const uint8_t *code, size_t size, int stage, const uint8_t *constants,
                      uint32_t constants_size, const uint8_t *control, int options, uint32_t extra_outputs,
-                     uint64_t id, ShaderInfo *info);
+                     uint32_t uint_inputs, uint64_t id, ShaderInfo *info);
 /* Where a shader's constants are, from its NVN control section: offset from the start of the
  * code and size in bytes. */
 void shader_constants(const uint8_t *control, uint32_t *offset, uint32_t *size);

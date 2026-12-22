@@ -1220,6 +1220,12 @@ static void draw(const Cmd *r, int indexed) {
     /* Vulkan wants every input the fragment shader reads to be an output of the vertex shader
      * (the Adreno driver refuses the pipeline otherwise): a vertex shader variant adds them */
     uint32_t missing = fs->info.inputs & ~vs->info.outputs;
+    if (vk.typed_inputs) {                           /* (the inputs that are whole numbers, in the upper half: another variant) */
+        if (missing >> 16) warn_once("a pixel shader input past 15 that the vertex shader doesn't write", missing);
+        missing &= 0xFFFF;
+        for (uint32_t m = vs->info.inputs & (st.nattribs < 16 ? (1u << st.nattribs) - 1 : 0xFFFF); m; m &= m - 1)
+            if (render_vertex_is_uint(st.attrib[__builtin_ctz(m)].format)) missing |= 0x10000u << __builtin_ctz(m);
+    }
     if (missing) {
         PROF(0, vs = render_shader(p->code[STAGE_VERTEX], p->control[STAGE_VERTEX], SHADER_VERTEX, missing));
         if (!vs->module) { stats.failed_shader++; return; }

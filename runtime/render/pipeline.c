@@ -252,7 +252,8 @@ static HostShader *make_shader(uint64_t code, uint64_t control, int stage, uint3
             if (q) q++;
         }
         const uint8_t *src = patched ? patched : p;
-        int ok = shader_translate(src, avail, stage, p + c_off, c_size, control ? gptr(control) : NULL, options, extra_outputs, code, &s->info) == 0;
+        int ok = shader_translate(src, avail, stage, p + c_off, c_size, control ? gptr(control) : NULL, options,
+                                  vk.typed_inputs ? extra_outputs & 0xFFFF : extra_outputs, vk.typed_inputs ? extra_outputs >> 16 : 0, code, &s->info) == 0;
         free(patched);
         uint32_t most = stage == SHADER_COMPUTE ? RENDER_LAYOUT_TEXTURES : wide_textures();
         if (ok && s->info.ntextures > most) {
@@ -659,12 +660,25 @@ static VkFormat vertex_format(uint32_t f) {
         [0x6C] = VK_FORMAT_A2B10G10R10_SSCALED_PACK32,
     };
     static const VkFormat rgb[] = {          /* 3-component formats (not textures, so not in image.c) */
-        [0x19] = VK_FORMAT_R8G8B8_UNORM, [0x1A] = VK_FORMAT_R8G8B8_SNORM, [0x1D] = VK_FORMAT_R16G16B16_SFLOAT,
-        [0x1E] = VK_FORMAT_R16G16B16_UNORM, [0x1F] = VK_FORMAT_R16G16B16_SNORM, [0x22] = VK_FORMAT_R32G32B32_SFLOAT,
+        [0x19] = VK_FORMAT_R8G8B8_UNORM, [0x1A] = VK_FORMAT_R8G8B8_SNORM, [0x1B] = VK_FORMAT_R8G8B8_UINT,
+        [0x1C] = VK_FORMAT_R8G8B8_SINT, [0x1D] = VK_FORMAT_R16G16B16_SFLOAT, [0x1E] = VK_FORMAT_R16G16B16_UNORM,
+        [0x1F] = VK_FORMAT_R16G16B16_SNORM, [0x20] = VK_FORMAT_R16G16B16_UINT, [0x21] = VK_FORMAT_R16G16B16_SINT,
+        [0x22] = VK_FORMAT_R32G32B32_SFLOAT, [0x23] = VK_FORMAT_R32G32B32_UINT, [0x24] = VK_FORMAT_R32G32B32_SINT,
     };
     if (f < sizeof scaled / sizeof *scaled && scaled[f]) return scaled[f];
     if (f < sizeof rgb / sizeof *rgb && rgb[f]) return rgb[f];
     return render_vk_format(f);
+}
+
+/* Is this vertex attribute format whole numbers without a sign, given to the shader as they are (e.g. bone numbers)? */
+int render_vertex_is_uint(uint32_t nvn_format) {
+    switch (vertex_format(nvn_format)) {
+    case VK_FORMAT_R8_UINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R8G8_UINT:
+    case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R8G8B8_UINT: case VK_FORMAT_R16G16B16_UINT:
+    case VK_FORMAT_R32G32B32_UINT: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R16G16B16A16_UINT:
+    case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_A2B10G10R10_UINT_PACK32: return 1;
+    default: return 0;
+    }
 }
 
 /* ================================================================ pipelines */
