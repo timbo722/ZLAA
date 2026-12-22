@@ -304,14 +304,14 @@ static const struct { const char *name; double all, fewer, pause, resume; int jo
 static int speed = BUILD_BALANCED;
 
 /* ---- the progress bar: the share of the time, done / (done + still to go), so the bar and the time left agree.
- * What is still to go: translating, from the translator's own progress (until then a typical 11 min); compiling,
+ * What is still to go: translating, from the translator's own progress (until then a typical 3 min); compiling,
  * from the rate it goes at (MB of C done per second, the pauses included; until it has been going a while,
  * blended with a typical rate for the chosen speed, measured on the AYN Thor). ---- */
-#define TYPICAL_TRANSLATE_S 220.0
-#define TYPICAL_C_MB 680.0
-/* (Thor, 2026-12-02: Balanced translated in ~3.5 min with 2 workers and compiled 680 MB in ~26 min, 29.5 min in all
- * (was ~55: 2026-11-07, 42 min compiling); Cool and Fast scaled from their earlier ratios, not measured again) */
-static const double typical_s_per_mb[] = { 4.0, 2.3, 1.75 };  /* cool, balanced, fast */
+#define TYPICAL_TRANSLATE_S 180.0
+#define TYPICAL_C_MB 351.0      /* (counted as compile_all does: the cold_*.c files' 369 MB / 2.5, the others' 204 MB in full) */
+/* (Thor, 2026-12-21, 1.0.1: Balanced translated in ~3 min and compiled in ~12.5, 928 s in all; Cool and Fast scaled from
+ * their earlier ratios, not measured again) */
+static const double typical_s_per_mb[] = { 3.7, 2.13, 1.6 };  /* cool, balanced, fast */
 static double build_t0;
 
 static double typical_total(void) { return TYPICAL_TRANSLATE_S + TYPICAL_C_MB * typical_s_per_mb[speed]; }
