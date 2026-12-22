@@ -72,9 +72,9 @@ const std::vector<Setting> kSettings = {
     { "Video", "Fill Screen", "LAA_FILL_SCREEN", { { "On", NULL }, { "Off", "0" } }, 0,
       "On screens wider than 16:9, shows more of the world instead of black bars at the sides." },
     { "Video", "Frame Rate", "LAA_FRAME_RATE", { { "60 FPS", NULL }, { "30 FPS", "30" } }, 0,
-      "30 FPS draws half as many frames: cooler and longer battery life, but less smooth." },
+      "30 FPS runs cooler but is less smooth." },
     { "Video", "Tilt-Shift Blur", "LAA_TILT_SHIFT", { { "On", NULL }, { "Off", "0" } }, 0,
-      "The game's soft blur at the top and bottom of the screen. Off shows everything sharp." NEXT_START },
+      "Turn on or off the game's soft blur at the top and bottom of the screen." NEXT_START },
     { "Video", "Show FPS Counter", "LAA_SHOW_FPS", { { "Off", NULL }, { "On", "1" } }, 0,
       "Show the frame rate in a corner of the screen." },
     { "Video", "FPS Counter Position", "LAA_FPS_CORNER",
@@ -100,11 +100,11 @@ const std::vector<Setting> kSettings = {
       { { "Small", "2000" }, { "Normal", NULL }, { "Large", "8000" } }, 1,
       "How far a stick must move before it counts. Larger stops drift." },
     { "Input", "360 Movement", "LAA_MOVE_360", { { "Off", NULL }, { "On", "1" } }, 0,
-      "Link walks in the stick's exact direction, not only in 8 directions." },
+      "Ability for Link to walk in all 360 degrees." },
     { "Input", "Walk Speed", "LAA_WALK_SPEED", { { "Normal", NULL }, { "Faster", "1.25" }, { "Fastest", "1.5" } }, 0,
       "How fast Link walks. The Pegasus Boots, swimming and jumps are unchanged." },
     { "Input", "Rumble", "LAA_RUMBLE", { { "On", NULL }, { "Off", "0" } }, 0,
-      "Shake the controller when the game does." },
+      "Vibrates your controller or device." },
     { "Audio", "Master Volume", "LAA_VOLUME",
       { { "Off", "0" }, { "25%", "0.75" }, { "50%", "1.5" }, { "75%", "2.25" }, { "100%", "3" }, { "125%", "3.75" },
         { "150%", "4.5" }, { "200%", "6" } }, 4,
@@ -116,7 +116,7 @@ const std::vector<Setting> kSettings = {
         { "Chinese (Simplified)", "zh-Hans" }, { "Chinese (Traditional)", "zh-Hant" } }, 0,
       "The language of the game's text." NEXT_START },
     { "Interface", "Text Speed", "LAA_TEXT_SPEED", { { "Normal", NULL }, { "Fast", "1" }, { "Instant", "2" } }, 0,
-      "How fast message text appears. Questions and timed lines are unchanged." },
+      "How fast message text appears. Timed lines are unchanged." },
     { "Interface", "Check for Updates", "LAA_UPDATE_CHECK", { { "On", NULL }, { "Off", "0" } }, 0,
       "Check for updates on GitHub once the app starts." },
     { "Interface", "Skip Main Menu", "LAA_SKIP_MENU", { { "Off", NULL }, { "On", "1" } }, 0,
@@ -1418,7 +1418,7 @@ void show_cheat_help(int i) {
     if (!c->builtin) h += "<p class=\"hint\">From " + esc(c->source) + ".</p>";
     if (c->bad) h += "<p class=\"bad\">This cheat has invalid codes.</p>";
     else if (c->code_cheat)
-        h += std::string("<p class=\"hint\">This cheat changes the game's code: Build Game builds it in while it is on. "
+        h += std::string("<p class=\"hint\">This cheat changes the game's code and needs Build Game. "
                          "Turning it off takes effect when the game is restarted.</p>");
     else if (c->writes_code) h += "<p class=\"bad\">This cheat changes the game's code in a way that can't be built in.</p>";
     if (fixed["LAA_CHEATS"]) h += "<p class=\"hint\">Set in env.txt (LAA_CHEATS): remove the line there to choose here.</p>";

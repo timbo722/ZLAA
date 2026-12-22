@@ -10,9 +10,10 @@
         <heading class="window-title"><icon class="news" />What's New</heading>
         <p id="news-version" class="hint" />
         <news-list>
-            <news-item><dot />Cheats: 24 built-in cheats, and you can add your own cheat files (Settings › Cheats).</news-item>
-            <news-item><dot />Build Game is about a third faster.</news-item>
-            <news-item><dot />The game runs a little faster after Build Game Again (Settings › Interface).</news-item>
+            <news-item><dot />New settings: 30 FPS, Text Speed, Walk Speed, 360 Movement, Tilt-Shift Blur and Rumble.</news-item>
+            <news-item><dot />Cheats that change the game's code, like Invincible, now work.</news-item>
+            <news-item><dot />The game runs faster.</news-item>
+            <news-item><dot />Text Speed, Walk Speed, 360 Movement and those cheats need Build Game Again (Settings › Interface).</news-item>
             <news-item><dot />Bug fixes.</news-item>
         </news-list>
         <menu-list>

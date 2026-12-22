@@ -50,16 +50,13 @@ your romfs ───────────────────────
 
 ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Mysterious Forest, etc.) play at a steady 60 fps at 720p on the AYN Thor, with sound and the game's own dynamic resolution. Beyond that, little has been played yet, so expect surprises. If something breaks, please [open an issue](../../issues) and include your device, your game version and your log (Settings › About › Share Log). I'm currently playing through and will patch out any bugs I come across.
 
-### Rough edges
-
-- Versions 1.0.1 and 1.1.0 pass tests, but only 1.0.0 has had long play sessions.
-
 ## What it does
 
 **Plays like an Android game**
 
 - Native ARM64 code and Vulkan graphics: no emulator in between.
 - Handheld mode at 720p, or docked at 1080p.
+- 60 FPS, or 30 FPS for a cooler device.
 - Touch controls for playing without a controller: a d-pad or joystick, Nintendo or Xbox layout, and every button can be moved, resized and transparency-adjusted.
 - Press Home and the game pauses like a Switch would; come back and the pause menu is waiting.
 - Movies play through Android's own video decoder.
@@ -70,6 +67,8 @@ ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Myster
 
 - A start screen and a pause menu on the Home/Mode button or Android's Back button.
 - Settings for console mode, an FPS counter and its corner, Nintendo or Xbox button layout, button remapping, stick dead zone, volume, skipping the start screen, mods and cheats.
+- Optional changes to the game: faster text, faster walking, 360 movement, and no tilt-shift blur.
+- Rumble on your controller, or on the device itself.
 
 ![Settings: video, input, audio, interface](docs/settings.jpg)
 
@@ -84,6 +83,7 @@ ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Myster
 
 - 24 built-in cheats in Settings › Cheats. Turn them on or off at any time, even during play.
 - Add your own cheat files (`.txt`) with Add Cheats.
+- Cheats that change the game's code (ex: Invincible) work after Build Game.
 
 **Game Files**
 
