@@ -48,7 +48,7 @@ your romfs ───────────────────────
 
 ## Where it stands
 
-ZLAA is young. The first areas of the game (Mabe Village, Toronbo Shores, Mysterious Forest, etc.) play at a steady 60 fps at 720p on the AYN Thor, with sound and the game's own dynamic resolution. Beyond that, little has been played yet, so expect surprises. If something breaks, please [open an issue](../../issues) and include your device, your game version and your log (Settings › About › Share Log). I'm currently playing through and will patch out any bugs I come across.
+ZLAA is young. The game plays at 60 fps at 720p on the AYN Thor, with sound and the game's own dynamic resolution. It hasn't been played from start to finish yet, so expect surprises. If something breaks, please [open an issue](../../issues) and include your device, your game version and your log (Settings › About › Share Log). I'm currently playing through and will patch out any bugs I come across.
 
 ## What it does
 
